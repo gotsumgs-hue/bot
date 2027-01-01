@@ -73,3 +73,4 @@ main{--top:134px}.notes+main{--top:180px}
 }
 @media(max-width:1080px){.dash .chart[data-fill]{height:300px;flex:none}.dash .perf .chart[data-fill]{height:200px}}
 @media(min-width:1081px) and (max-width:1500px){.engine{gap:8px;flex-wrap:nowrap}.engine>button,.engine>.state{font-size:12px;padding:7px 8px;white-space:nowrap}.engine .grow{flex:1 1 0;min-width:0;font-size:11px}}
+@media(min-width:960px){.grid2>.tall{grid-row:span 3}}

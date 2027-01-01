@@ -30,7 +30,7 @@ export function Learning({ api, theme, motion }) {
     <div className="col">
       <Card title="Lessons So Far"><ul className="lessons">{d.lessons.map((x) => <li key={x}>{x}</li>)}</ul></Card>
       <div className="grid2">
-        <Card title="Your Trading Guide" sub="how the bot uses each lesson"><Table head={['Guide', 'Lesson', 'Use']} rows={PLAYBOOK.map(([pg, l, u]) => [<span className="mut nowrap">{pg}</span>, l, <span className={`nowrap ${TONE[u] || 'mut'}`}>{u}</span>])} />
+        <Card title="Your Trading Guide" className="tall" sub="how the bot uses each lesson"><Table head={['Guide', 'Lesson', 'Use']} rows={PLAYBOOK.map(([pg, l, u]) => [<span className="mut nowrap">{pg}</span>, l, <span className={`nowrap ${TONE[u] || 'mut'}`}>{u}</span>])} />
           <p className="mut">Oscillators are left out of the decision because, as the guide says, they all repeat the same price move.</p></Card>
         <Card title="Guide Lessons Being Tested" sub="profit per share, and rounds"><Table head={['Lesson', '>When it agreed', ">When it didn't"]} empty="Starts filling in once rounds are scored." rows={(d.guide || []).map((x) => [x.name, share(x.with), share(x.against)])} />
           {d.exits && <Stats items={[['Hold to the end', `${signed(d.exits.hold * 100, 1)}c`], ['Sell at +10c / -7c', `${signed(d.exits.sold * 100, 1)}c`], ['Rounds', d.exits.n]]} />}
