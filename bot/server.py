@@ -17,7 +17,7 @@ from .model import context
 from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
-TYPES = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+TYPES = {".woff2": "font/woff2", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
 GRAN = {60, 300, 3600, 86400}
 _candles = {}
 PCT = {"min_prob": (0.5, 0.99), "min_edge": (0.0, 0.3), "min_z": (0, 4), "max_spread": (0.01, 0.1), "max_crosses": (0, 50)}

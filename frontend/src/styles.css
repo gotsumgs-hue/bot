@@ -1,6 +1,7 @@
+@font-face{font-family:"Inter Variable";src:url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");font-weight:100 900;font-display:swap}
 :root{color-scheme:dark;--r:12px}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:linear-gradient(135deg,var(--bg1),var(--bg2)) fixed;color:var(--ink);font:14px/1.45 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;min-height:100vh;background:linear-gradient(135deg,var(--bg1),var(--bg2)) fixed;color:var(--ink);font:14px/1.45 "Inter Variable",system-ui,-apple-system,"Segoe UI",sans-serif}
 [data-theme=spider] body{background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' fill='none' stroke='%23fff' stroke-opacity='.05'%3E%3Cpath d='M0 0 240 240M0 0 240 120M0 0 120 240M0 0H240M0 0V240M60 0Q50 20 54 27 38 38 27 54 20 50 0 60M120 0Q105 40 107 54 80 80 54 107 40 105 0 120M180 0Q155 62 161 80 120 120 80 161 62 155 0 180'/%3E%3C/svg%3E"),linear-gradient(135deg,var(--bg1),var(--bg2)) fixed}
 button,input{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:6px 11px}
 button{cursor:pointer;display:inline-flex;align-items:center;gap:6px;justify-content:center}button:hover:not(:disabled){border-color:var(--accent)}button:disabled{opacity:.45;cursor:not-allowed}
@@ -47,3 +48,28 @@ dialog{width:min(860px,94vw);max-height:92vh;overflow:auto;background:var(--card
 @media(max-width:1080px){.dash{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:640px){header,main{padding-left:12px;padding-right:12px}.manual{grid-template-columns:1fr}.cal{gap:3px}.cal>div:not(.hd),.cal>button{min-height:58px;padding:3px}.cal b{font-size:11px}.cal small{font-size:9px}.head-tools .seg span{display:none}.card-head .stats{grid-template-columns:repeat(2,auto)}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Dashboard laid out as in the design: three panels beside two, filling one screen */
+.card{background:linear-gradient(155deg,color-mix(in srgb,var(--card2) 88%,transparent),color-mix(in srgb,var(--card) 92%,transparent) 55%);border-color:color-mix(in srgb,var(--line) 82%,var(--mut));box-shadow:0 10px 30px #0005,inset 0 1px #ffffff0d}
+body{background-image:radial-gradient(70% 60% at 62% 0,color-mix(in srgb,var(--accent) 15%,transparent),transparent),linear-gradient(135deg,var(--bg1),var(--bg2))}
+.pill{padding:4px 9px}.pill b{font-weight:500}.pill.good,.pill.bad,.pill.amber{color:var(--ink);border-color:color-mix(in srgb,var(--t) 75%,transparent);background:color-mix(in srgb,var(--t) 15%,transparent)}.pill b{color:var(--t,inherit)}.pill.good{--t:var(--good)}.pill.bad{--t:var(--bad)}.pill.amber{--t:var(--accent2)}
+nav [aria-current]{background:linear-gradient(var(--card2),color-mix(in srgb,var(--accent) 22%,var(--card2)));box-shadow:inset 0 -2px var(--accent),0 6px 16px -8px var(--accent);font-weight:600}nav [aria-current] svg{color:var(--accent)}
+.legend{font-size:12.5px;margin-bottom:4px}.legend p{margin:0;display:flex;flex-wrap:wrap;gap:0 12px;align-items:center;line-height:1.55}.legend b{font-size:13.5px;font-weight:500}.legend .mut{font-size:12px}.dot{width:8px;height:8px;border-radius:50%;background:var(--mut);box-shadow:0 0 0 4px color-mix(in srgb,var(--mut) 25%,transparent)}.dot.live{background:var(--good);box-shadow:0 0 0 4px color-mix(in srgb,var(--good) 25%,transparent)}
+.icon{border:0;background:none;color:var(--mut);padding:5px;border-radius:6px;cursor:pointer;display:inline-flex}.icon:hover{color:var(--ink)}.head-tools{gap:6px 8px}
+.menu{position:relative}.menu summary{list-style:none}.menu summary::-webkit-details-marker{display:none}.menu>div{position:absolute;right:0;top:32px;z-index:6;background:var(--card2);border:1px solid var(--line);border-radius:9px;padding:9px 13px;box-shadow:0 12px 30px #0008;display:grid;gap:7px;white-space:nowrap;font-size:13px}
+.chart canvas{position:absolute;inset:0}
+.card.max{position:fixed;inset:14px;z-index:30;display:flex;flex-direction:column;background:var(--card)}.chart[data-fill]{flex:1;min-height:0}
+.risk{padding:2px 0 14px;gap:14px}.ring>div{width:118px;height:118px}.ring circle{stroke-width:8}.ring b{font-size:21px}.ring.glow svg{filter:drop-shadow(0 0 7px color-mix(in srgb,var(--c) 65%,transparent))}.ring.glow>div::after{content:"";position:absolute;inset:-4px;border:1px solid color-mix(in srgb,var(--c) 60%,transparent);border-radius:50%}
+.meter{width:160px}.meter>div{position:relative;overflow:visible}.meter i{background:repeating-linear-gradient(115deg,#fff3 0 4px,transparent 4px 9px),linear-gradient(90deg,var(--bear),var(--accent2))}.meter u{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--accent2);border-radius:2px}
+.lockout{background:linear-gradient(90deg,color-mix(in srgb,var(--bear) 26%,transparent),color-mix(in srgb,var(--bear) 11%,transparent))}
+.engine>*{flex:none}.engine .grow{flex:1 1 130px;line-height:1.35}.state.on{background:color-mix(in srgb,var(--good) 20%,transparent)}.amber-btn{background:color-mix(in srgb,var(--accent2) 20%,transparent);color:var(--ink)}.amber-btn svg{color:var(--accent2)}.amber-btn[aria-pressed=true] svg{color:inherit}
+.more{display:grid;gap:16px;margin-top:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));align-items:start}
+@media(max-width:1640px){.dash .head-tools [aria-label$="chart type"] span{display:none}}
+@media(min-width:1081px){
+main{--top:134px}.notes+main{--top:180px}
+.dash{height:max(590px,calc(100dvh - var(--top)));align-items:stretch;gap:16px}
+.dash>.col{display:flex;flex-direction:column;min-height:0}.dash .card{display:flex;flex-direction:column;flex:none}.dash .card.price{flex:1.85 1 0;min-height:0}.dash .card.perf{flex:1 1 0;min-height:0}.dash .card.audit{flex:1 1 0;min-height:0}.dash .audit .feed{max-height:none;flex:1;min-height:0;align-content:start}
+.dash .card-head{margin-bottom:6px}.dash .card{padding:12px 15px}header{padding-top:16px}nav{margin-top:14px}
+}
+@media(max-width:1080px){.dash .chart[data-fill]{height:300px;flex:none}.dash .perf .chart[data-fill]{height:200px}}
+@media(min-width:1081px) and (max-width:1500px){.engine{gap:8px;flex-wrap:nowrap}.engine>button,.engine>.state{font-size:12px;padding:7px 8px;white-space:nowrap}.engine .grow{flex:1 1 0;min-width:0;font-size:11px}}

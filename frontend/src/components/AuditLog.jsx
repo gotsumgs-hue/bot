@@ -6,8 +6,8 @@ import { Card } from './ui.jsx';
 
 export const KINDS = {
   buy: ['SUBMITTED_PAPER', TrendingUp, 'accent'], sell: ['SOLD_PAPER', ShoppingCart, 'accent'], dry: ['DRY_RUN_APPROVED', FlaskConical, 'amber'], blocked: ['BLOCKED_GUARDRAIL', Lock, 'bad'],
-  win: ['TRADE_CLOSED: WIN', CircleCheck, 'good'], loss: ['TRADE_CLOSED: LOSS', CircleX, 'bad'], skip: ['ROUND_SKIPPED', SkipForward, 'mut'], order: ['LIMIT_ORDER', ShoppingCart, 'accent'],
-  learn: ['MODEL_UPDATE', Lightbulb, 'good'], error: ['PROBLEM', TriangleAlert, 'bad'], system: ['SYSTEM', Info, 'mut'], calendar: ['DAILY_CALENDAR_SAVED', CalendarDays, 'accent'],
+  win: ['TRADE_CLOSED: WIN', CircleCheck, 'good'], loss: ['TRADE_CLOSED: LOSS', CircleX, 'bad'], skip: ['ROUND_SKIPPED', SkipForward, 'amber'], order: ['LIMIT_ORDER', ShoppingCart, 'accent'],
+  learn: ['MODEL_UPDATE', Lightbulb, 'good'], error: ['PROBLEM', TriangleAlert, 'bad'], system: ['SYSTEM', Info, 'accent'], calendar: ['DAILY_CALENDAR_SAVED', CalendarDays, 'accent'],
 };
 
 export function AuditRow({ e, now }) {
