@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -199,6 +200,48 @@ class Account:
             time.sleep(3)
 
 
+def clipboard():
+    """What was last copied, on Windows. Empty if it can't be read."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "Get-Clipboard -Raw"],
+                           capture_output=True, timeout=20, stdin=subprocess.DEVNULL)
+        return r.stdout.decode("utf-8", "replace").strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def ask_key_id():
+    while True:
+        text = "".join(input("  Key ID: ").split())
+        try:
+            return clean(text, "A" * 43 + "=")[0]        # a stand-in secret: only the ID is checked here
+        except AccountError as x:
+            print(f"\n  {x}\n", flush=True)
+
+
+def ask_secret(key_id):
+    """Takes the Secret Key from the clipboard, or pasted. Asks again until it is whole,
+    because the page shows it only once. Says what was wrong without showing any of it."""
+    print("\n  Now the Secret Key. You don't need to paste it:"
+          "\n    - On the Polymarket page, press the copy button next to SECRET KEY."
+          "\n    - Come back to this window and press Enter.\n", flush=True)
+    while True:
+        typed = getpass.getpass("  Press Enter once it's copied: ")
+        why = ""
+        for text in (typed, clipboard()):
+            text = "".join(c for c in text if c.isprintable() and not c.isspace())
+            if not text:
+                continue
+            try:
+                return clean(key_id, text)[1]
+            except AccountError as x:
+                why = ("The Key ID is what's copied right now, not the Secret Key" if text.lower() == key_id.lower() else
+                       str(x).rstrip(".") if "wrong character" in str(x) else
+                       f"What's copied isn't a whole Secret Key: it has {len(text)} characters, and a Secret Key has 88")
+        print(f"\n  {why or 'Nothing is copied yet'}."
+              "\n  Press the copy button next to SECRET KEY, then press Enter here. Keep that page open.\n", flush=True)
+
+
 def connect(key, tries=24, wait=5):
     """A new key may not work until its page is finished, so give it two minutes."""
     for i in range(tries):
@@ -223,12 +266,12 @@ def main():
     print("\n  Connect Polymarket US (the bot will only read your balance and positions)\n"
           "\n  1. In the Polymarket US app, make sure your identity is approved."
           "\n  2. Open https://polymarket.us/developer and sign in the same way as in the app."
-          "\n  3. Create a key. The Secret Key is shown only once, so paste both parts here before you leave that page."
-          "\n\n  Right-click in this window to paste. Never share the Secret Key or a screenshot of it.\n")
+          "\n  3. Create a key. The Secret Key is shown only once, so keep that page open until this window says Connected."
+          "\n\n  Right-click in this window to paste the Key ID. Never share the Secret Key or a screenshot of it.\n")
     try:
-        key_id = input("  Key ID: ")
-        key_id, secret = clean(key_id, getpass.getpass("  Secret Key (stays hidden as you paste): "))
-        key = {"key_id": key_id, "secret": secret}
+        key_id = ask_key_id()
+        key = {"key_id": key_id, "secret": ask_secret(key_id)}
+        print("\n  Secret Key received. Checking it with Polymarket US...", flush=True)
         try:
             feeds.sync_clock()                       # the signature is refused if the time is wrong
         except RuntimeError:

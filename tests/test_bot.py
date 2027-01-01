@@ -1,6 +1,8 @@
 """Run with:  python -m unittest discover tests"""
 import io
 import json
+import os
+import sys
 import tempfile
 import time
 import unittest
@@ -536,6 +538,24 @@ class AccountLink(unittest.TestCase):
             bad[i] ^= 1
             with self.assertRaisesRegex(account.AccountError, "wrong character"):
                 account.clean(KEY["key_id"], base64.b64encode(bytes(bad)).decode())
+
+    def test_secret_comes_from_the_clipboard_and_is_asked_again_until_whole(self):
+        import contextlib
+        copied = iter(["", KEY["key_id"], KEY["secret"][:20], KEY["secret"][:22] + "\r\n" + KEY["secret"][22:] + "\r\n"])
+        out = io.StringIO()
+        with mock.patch.object(account.getpass, "getpass", return_value=""), mock.patch.object(account, "clipboard", lambda: next(copied)), contextlib.redirect_stdout(out):
+            self.assertEqual(account.ask_secret(KEY["key_id"]), KEY["secret"])
+        for said in ("Nothing is copied", "The Key ID is what's copied", "it has 20 characters"):
+            self.assertIn(said, out.getvalue())
+        self.assertNotIn(KEY["secret"][:20], out.getvalue())
+        with mock.patch.object(account.getpass, "getpass", return_value=KEY["secret"]), mock.patch.object(account, "clipboard", lambda: ""), contextlib.redirect_stdout(out):
+            self.assertEqual(account.ask_secret(KEY["key_id"]), KEY["secret"])            # pasting still works
+
+    @unittest.skipUnless(sys.platform == "win32" and os.environ.get("CI"), "changes the clipboard, so only on GitHub's Windows machine")
+    def test_reads_the_real_windows_clipboard(self):
+        import subprocess
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value $env:COPIED"], check=True, env={**os.environ, "COPIED": KEY["secret"]})
+        self.assertEqual(account.clipboard(), KEY["secret"])
 
     def test_waits_for_a_new_key_then_explains(self):
         import contextlib
