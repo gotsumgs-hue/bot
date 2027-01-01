@@ -7,6 +7,20 @@ import { cents, pct, signed } from '../lib/format.js';
 const W = { bias: 'Lean (bias)', fair: 'Distance to line', market: 'Market price', momentum: 'Momentum', flow: 'Buy/sell flow', book: 'Order book lean' };
 const f3 = (v) => (v == null ? '–' : v.toFixed(3));
 
+// Every lesson in the trading guide, and what the bot does with it.
+const PLAYBOOK = [
+  ['Pages 4, 20', 'Skip if any check fails, or prices are stale', 'Decides'], ['Page 7', 'Judge distance from the line by time left and volatility (Z, 60-second average)', 'Decides'],
+  ['Pages 6, 22', 'Momentum over 30 and 60 seconds must agree', 'Decides'], ['Pages 12, 22', 'Spread of 2c or less; pay the real sellers\' price', 'Decides'],
+  ['Pages 13, 22', 'Edge of 5c or more after fees', 'Decides'], ['Page 15', 'Stay out of chop (line crosses)', 'Decides'],
+  ['Page 22', 'Enter with 60-120 seconds left in a 5-minute round', 'Decides'], ['Pages 12, 18', 'Don\'t trade against real buying or selling', 'Decides'],
+  ['Page 21', 'Loss limit, no chasing, no automatic flipping', 'Decides'],
+  ['Page 8', '15-minute trend: higher highs and lows, or lower', 'Testing'], ['Page 9', '9 EMA vs 21 EMA, VWAP, and volume above average', 'Testing'],
+  ['Page 14', 'Sweeps and fakeouts', 'Testing'], ['Page 16', '4-7 PM ET fakeouts', 'Testing'], ['Page 22', 'Sell at +10c or -7c instead of holding', 'Testing'], ['Page 5', 'Start Call', 'Testing'],
+  ['Pages 9-11', 'RSI, MACD, Donchian and other oscillators', 'Left out'], ['Page 17', 'Scheduled news', 'Not built'],
+];
+const TONE = { Decides: 'good', Testing: 'amber' };
+const share = (x) => (x.n ? <><Num v={x.per_share}>{signed(x.per_share * 100, 1)}c</Num> <span className="mut">({x.n})</span></> : '–');
+
 export function Learning({ api, theme, motion }) {
   const { data: d, error } = usePoll(api.learning, 15000);
   const [type, setType] = useChartType('accuracy', 'line');
@@ -16,6 +30,11 @@ export function Learning({ api, theme, motion }) {
     <div className="col">
       <Card title="Lessons So Far"><ul className="lessons">{d.lessons.map((x) => <li key={x}>{x}</li>)}</ul></Card>
       <div className="grid2">
+        <Card title="Your Trading Guide" sub="how the bot uses each lesson"><Table head={['Guide', 'Lesson', 'Use']} rows={PLAYBOOK.map(([pg, l, u]) => [<span className="mut nowrap">{pg}</span>, l, <span className={`nowrap ${TONE[u] || 'mut'}`}>{u}</span>])} />
+          <p className="mut">Oscillators are left out of the decision because, as the guide says, they all repeat the same price move.</p></Card>
+        <Card title="Guide Lessons Being Tested" sub="profit per share, and rounds"><Table head={['Lesson', '>When it agreed', ">When it didn't"]} empty="Starts filling in once rounds are scored." rows={(d.guide || []).map((x) => [x.name, share(x.with), share(x.against)])} />
+          {d.exits && <Stats items={[['Hold to the end', `${signed(d.exits.hold * 100, 1)}c`], ['Sell at +10c / -7c', `${signed(d.exits.sold * 100, 1)}c`], ['Rounds', d.exits.n]]} />}
+          <p className="mut">Recorded on every round, traded or not. None of these decide trades yet. Don't read much into fewer than 100 rounds.</p></Card>
         <Card title="Is the bot more accurate than the market?" sub="forecast error, lower is better" right={<ChartTypeSwitcher value={type} onChange={setType} label="Accuracy" />}>
           <p className="ohlc"><span className="key" style={{ '--c': T.series[0] }}>Bot</span><span className="key" style={{ '--c': T.series[1] }}>Market price</span></p>
           {c.length > 1 ? <Chart points={c.map((p) => [p[0], p[1]])} bucket={Math.max(2, Math.ceil(c.at(-1)[0] / 40))} mode={type} theme={theme} motion={motion} height={210} name="Bot" lines={[{ name: 'Market', color: T.series[1], points: c.map((p) => [p[0], p[2]]) }]} xFmt={(x) => `Round ${Math.round(x)}`} yFmt={(v) => v.toFixed(3)} /> : <p className="mut pad">Appears after about 11 scored rounds.</p>}

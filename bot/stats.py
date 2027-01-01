@@ -90,6 +90,20 @@ def learning(db, eng):
                 gates[f].append((win, win - s["cost"]))
     audit = sorted(({"name": k, "n": len(v), "win": sum(x[0] for x in v) / len(v), "per_share": sum(x[1] for x in v) / len(v)}
                     for k, v in gates.items()), key=lambda x: -x["n"])
+    tested = defaultdict(lambda: {True: [], False: []})
+    hold, sold = [], []
+    for r in rs:
+        s = r["snap"]
+        if s["cost"] and "ls" in s:
+            win = r["outcome"] == s["side"]
+            hold.append(win - s["cost"])
+            sold.append((win if s["exit"] is None else s["exit"]) - s["cost"])
+            for k, v in s["ls"].items():
+                if v is not None:
+                    tested[k][v].append(win - s["cost"])
+    part = lambda v: {"n": len(v), "win": sum(x > 0 for x in v) / len(v) if v else None, "per_share": sum(v) / len(v) if v else None}
+    guide = [{"name": k, "with": part(v[True]), "against": part(v[False])} for k, v in tested.items()]
+    exits = {"n": len(hold), "hold": sum(hold) / len(hold), "sold": sum(sold) / len(sold)} if hold else None
     calls = [r for r in allr if r["start_call"]]
     call = sum(r["start_call"] == r["outcome"] for r in calls) / len(calls) if calls else None
     early = [t for t in closed(db) if t["hold_pnl"] is not None and not t["reason"].startswith("settled")]
@@ -116,6 +130,14 @@ def learning(db, eng):
                 L.append(f"The \"{a['name']}\" rule may be too strict: rounds it blocked would have made {a['per_share'] * 100:+.1f}c a share ({a['n']} rounds).")
             elif a["n"] >= 30 and a["per_share"] < -0.02:
                 L.append(f"The \"{a['name']}\" rule is earning its keep: rounds it blocked would have lost {-a['per_share'] * 100:.1f}c a share ({a['n']} rounds).")
+        for g in guide:
+            a, b = g["with"], g["against"]
+            if min(a["n"], b["n"]) >= 30 and abs(a["per_share"] - b["per_share"]) > 0.05:
+                good = a["per_share"] > b["per_share"]
+                L.append(f"\"{g['name']}\" looks {'helpful' if good else 'unhelpful'} so far: {a['per_share'] * 100:+.1f}c a share when it agreed, "
+                         f"{b['per_share'] * 100:+.1f}c when it didn't ({a['n'] + b['n']} rounds).")
+        if exits and exits["n"] >= 30:
+            L.append(f"Selling at +10c or -7c would have made {exits['sold'] * 100:+.1f}c a share, against {exits['hold'] * 100:+.1f}c for holding to the end ({exits['n']} rounds).")
         if len(calls) >= 30:
             L.append(f"The Start Call was right {call:.0%} of the time. " + ("Treat it as a coin flip." if call < 0.56 else "Useful context, but it ignores price."))
         late = next((s for s in sess if s["name"] == "4-7 PM ET" and s["n"] >= 30), None)
@@ -135,7 +157,7 @@ def learning(db, eng):
             curve.append([i, acc["p"] / i, acc["p_market"] / i])
     return {"lessons": L, "rounds": len(rs), "promoted": eng.promoted, "weights": eng.w, "prior": PRIOR,
             "brier": {k: brier(rs, k) for k in ("p", "p_start", "p_learn", "p_market")}, "calibration": calibration(rs),
-            "audit": audit, "sessions": sess, "start_call": {"n": len(calls), "right": call}, "curve": curve,
+            "audit": audit, "guide": guide, "exits": exits, "sessions": sess, "start_call": {"n": len(calls), "right": call}, "curve": curve,
             "by_tf": group(ts, lambda t: t["tf"]), "by_side": group(ts, lambda t: t["side"].upper()),
             "by_exit": group(closed(db), lambda t: "settlement" if t["reason"].startswith("settled") else t["reason"])}
 

@@ -72,6 +72,8 @@ The market's own price was a better forecast than the bot (error 0.093 vs 0.097)
 
 - **DRY RUN** checks and logs every order without filling it. **PAUSE ENGINE** stops new bot trades but keeps learning. The kill switch is in Guardrails & Settings.
 - Each chart has its own Candle / Area / Line switch and remembers it.
+- The price chart listens to Coinbase's public trade stream, so it moves with every trade. If the stream drops, it uses the bot's own once-a-second prices and keeps reconnecting.
+- **Learning & Research** lists every lesson in the trading guide and how the bot uses it. Lessons marked "Testing" are recorded and scored on every round, but don't decide trades.
 - **Themes & FX** has three themes and the win celebrations. Only a trade that closes with a profit sets one off.
 - **Clear** in the audit log hides entries on screen. It never deletes anything.
 

@@ -312,5 +312,35 @@ class Maths(unittest.TestCase):
         db.c.close(); d.cleanup()
 
 
+class Guide(Base):
+    def rows(self, step, n=60, v=1.0):
+        t0 = T0 - n * 60
+        return [[t0 + i * 60, 100 + step * i, 101 + step * i, 99 + step * i, 100 + step * (i + 1), v] for i in range(n)]
+
+    def test_lessons_follow_the_trend_and_need_history(self):
+        up, down = (M.lessons(self.rows(1), s, T0) for s in ("up", "down"))
+        for k in ("15-minute trend", "9 EMA vs 21 EMA", "VWAP side"):
+            self.assertIs(up[k], True, k)
+            self.assertIs(down[k], False, k)
+        self.assertEqual(M.lessons(self.rows(1)[:20], "up", T0), {})
+        self.assertEqual(M.lessons(self.rows(1), "up", T0 + 900), {})       # old candles say nothing
+
+    def test_fakeout_warns_only_the_breakout_side(self):
+        c = self.rows(0)
+        c[-3][2] = 110                                                    # spiked above the range, came back
+        self.assertIs(M.lessons(c, "up", T0)["No fakeout"], False)
+        self.assertIs(M.lessons(c, "down", T0)["No fakeout"], True)
+        self.assertIsNone(M.lessons(self.rows(0), "up", T0)["No fakeout"])
+
+    def test_exit_experiment_sells_at_the_buyers_price(self):
+        s = {"side": "up", "ask": 0.81, "exit": None}
+        r = {"snap": s, "book": feeds.make_book([(0.80, 9)], [(0.81, 9)], self.m.t), "market": {"slug": "x", "fee": None}}
+        self.e.test_exit(r, 60)
+        self.assertIsNone(s["exit"])
+        r["book"] = feeds.make_book([(0.74, 9)], [(0.75, 9)], self.m.t)
+        self.e.test_exit(r, 60)
+        self.assertAlmostEqual(s["exit"], 0.74 - 0.11 * 0.74 * 0.26)
+
+
 if __name__ == "__main__":
     unittest.main()

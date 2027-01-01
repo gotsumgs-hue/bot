@@ -478,13 +478,15 @@ class Engine:
             why = "Dry run: already logged this round"
         r["gates"], r["side"] = G + [["Guardrails", not why, why or f"up to ${room:.2f}"]], side
         a, left = r["a"] or {}, r["start"] + LEN[tf] - now
+        self.test_exit(r, left)
         failed = [g[0] for g in r["gates"] if not g[1]]
         # Score every round at the same moment, traded or not, so learning isn't cherry-picked.
         if r["snap"] is None and side and r["saved"] and CHECK[tf] - 15 < left <= CHECK[tf] and G[0][1]:
             cost = a[side] + M.fee_per_share(a[side], self.fee_rate(r["market"])) if a.get(side) else None
             r["snap"] = {"x": a["x"], "p": a["p"], "p_start": a["p_start"], "p_learn": a["p_learn"], "p_market": (a["up"] + a["up_bid"]) / 2,
                          "side": side, "cost": cost, "failed": [f for f in failed if f != "Guardrails"], "cross": a["cross"],
-                         "spread": a["spread"], "z": a["z"]}
+                         "spread": a["spread"], "z": a["z"], "ls": M.lessons(self.candles, side, now),
+                         "ask": a.get(side), "exit": None}
             self.db.update("rounds", "slug", r["market"]["slug"], snap=json.dumps(r["snap"]))
         if not failed and side:
             p = a["p"] if side == "up" else 1 - a["p"]
@@ -502,6 +504,17 @@ class Engine:
             r["done"] = True
             bad = [f"{g[0]} ({g[2]})" for g in r["gates"] if not g[1] and g[0] != "Entry window"]
             self.log("skip", "Skipped: " + ("; ".join(bad[:3]) if bad else "setup came too late"), tf)
+
+    def test_exit(self, r, left):
+        """The guide's exit experiment, on paper of paper: after every scored round, would selling
+        at +10c or -7c have beaten holding to the end? Uses the real buyers' price."""
+        s, b = r["snap"], r["book"]
+        if not s or not s.get("ask") or s.get("exit") is not None or not b or left < 5 or self.now() - b["ts"] > MAX_AGE:
+            return
+        bids = b[s["side"]]["bids"]
+        if bids and not s["ask"] - 0.07 + 1e-9 < bids[0][0] < s["ask"] + 0.10 - 1e-9:
+            s["exit"] = bids[0][0] - M.fee_per_share(bids[0][0], self.fee_rate(r["market"]))
+            self.db.update("rounds", "slug", r["market"]["slug"], snap=json.dumps(s))
 
     def settle(self, now):
         todo = [x for x in self.db.q("SELECT slug,market,start,tf FROM rounds WHERE outcome IS NULL UNION "

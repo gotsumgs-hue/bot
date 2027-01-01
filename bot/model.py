@@ -125,3 +125,34 @@ def context(c):
             "atr": sum(tr) / len(tr), "macd_hist": macd[-1] - ema(macd, 9),
             "res": max(x[2] for x in c[-31:-1]), "sup": min(x[3] for x in c[-31:-1]),
             "dc_hi": max(x[2] for x in c[-16:-1]), "dc_lo": min(x[3] for x in c[-16:-1])}
+
+
+def lessons(c, side, now):
+    """The guide's chart lessons, checked against one trade idea: True means the lesson
+    supports it, False means it warns against it, None means it has nothing to say.
+    They are recorded and scored, and do not decide trades until they prove useful.
+    c: 1-minute candles [t,o,h,l,c,v], oldest first."""
+    done = [x for x in c if x[0] + 60 <= now]            # finished candles only
+    if len(done) < 35 or now - done[-1][0] > 300:
+        return {}
+    sg, cl, last = 1 if side == "up" else -1, [x[4] for x in done], c[-1][4]
+    blocks = {}
+    for t, _o, h, l, _c, _v in done:                     # 15-minute structure from the 1-minute candles
+        b = blocks.setdefault(int(t // 900), [h, l, 0])
+        b[0], b[1], b[2] = max(b[0], h), min(b[1], l), b[2] + 1
+    full = [v for k, v in sorted(blocks.items()) if v[2] >= 13 and (k + 1) * 900 <= now]
+    trend = 0
+    if len(full) >= 2:
+        (h0, l0, _), (h1, l1, _) = full[-2:]
+        trend = 1 if h1 > h0 and l1 > l0 else -1 if h1 < h0 and l1 < l0 else 0
+    vol = sum(x[5] for x in done[-60:])
+    vwap = sum((x[2] + x[3] + x[4]) / 3 * x[5] for x in done[-60:]) / vol if vol else None
+    avg20 = sum(x[5] for x in done[-21:-1]) / 20
+    old, new = done[-35:-5], done[-5:]
+    hi, lo = max(x[2] for x in old), min(x[3] for x in old)
+    swept_up = max(x[2] for x in new) > hi and last < hi
+    swept_dn = min(x[3] for x in new) < lo and last > lo
+    fake = swept_up if side == "up" else swept_dn        # broke out our way, then fell back
+    return {"15-minute trend": None if not trend else trend == sg, "9 EMA vs 21 EMA": (ema(cl, 9) - ema(cl, 21)) * sg > 0,
+            "VWAP side": None if vwap is None else (last - vwap) * sg > 0, "Volume follow-through": done[-1][5] >= avg20,
+            "No fakeout": False if fake else True if swept_up or swept_dn else None}
