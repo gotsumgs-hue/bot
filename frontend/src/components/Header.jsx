@@ -15,14 +15,14 @@ const Logo = () => (
 export function Header({ live, tab, setTab, act, api }) {
   const c = live?.cfg;
   const bot = !c ? ['CONNECTING', ''] : c.killed ? ['KILLED', 'bad'] : !c.bot_on ? ['PAUSED (PAPER)', 'amber'] : c.dry_run ? ['DRY RUN', 'amber'] : ['ARMED (PAPER)', 'amber'];
-  const feed = !live ? ['–', ''] : live.demo ? ['MADE-UP MARKET', 'amber'] : live.price_ok && live.book ? ['LIVE', 'good'] : ['WAITING', 'bad'];
+  const feed = !live ? ['–', ''] : live.demo ? ['MADE-UP MARKET', 'amber'] : !(live.price_ok && live.book) ? ['WAITING', 'bad'] : { ok: ['CONNECTED', 'good'], error: ['CHECK CONNECTION', 'bad'] }[live.account] || ['NOT CONNECTED', ''];
   return (
     <header>
       <div className="top">
         <h1><Logo /> TRADE-GARAGE <span>[by G]</span></h1>
         <div className="pills">
           <span className={`pill ${bot[1]}`}>BOT: <b>{bot[0]}</b></span>
-          <span className={`pill ${feed[1]}`}>{live?.demo ? 'DEMO' : 'POLYMARKET PRICES'}: <b>{feed[0]}</b></span>
+          <button className={`pill ${feed[1]}`} onClick={() => setTab('guardrails')} title="Open account details">{live?.demo ? 'DEMO' : feed[0] === 'WAITING' ? 'POLYMARKET PRICES' : 'POLYMARKET US'}: <b>{feed[0]}</b></button>
           <span className="pill bad">GUARDRAILS: <b>STRICT</b></span>
           <span className="pill">NEXT TASK: <b>11:55 PM</b></span>
           <Toggle on={!!c?.dry_run} disabled={!c} onChange={(v) => act(api.settings({ dry_run: v }), v ? 'Dry run on: orders are checked and logged, not filled' : 'Dry run off')}>DRY RUN</Toggle>

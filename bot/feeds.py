@@ -1,5 +1,5 @@
-"""Market data. Everything here is read-only and public: there is no code in this
-project that can sign in to an account or send an order anywhere."""
+"""Market data. Everything here is read-only and public. The only signed-in code is
+account.py, which reads a balance; nothing in this project can send an order anywhere."""
 import json
 import math
 import random

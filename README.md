@@ -2,7 +2,7 @@
 
 Practice trading on Polymarket "BTC Up or Down" 5 and 15 minute rounds, at live prices, with pretend money.
 
-It never signs in to your Polymarket account and cannot place a real order. Paper trades show up here, not on polymarket.us, because Polymarket has no practice mode.
+It cannot place a real order. You can connect a Polymarket US account so it shows your balance, but it only reads it. Paper trades show up here, not on polymarket.us, because Polymarket has no practice mode.
 
 ## Start it (Windows)
 
@@ -23,6 +23,14 @@ The built dashboard (`web/`) isn't stored here, so build it once. You need Node.
     npm run build
 
 Then double-click `start.bat`. The zip download already includes it.
+
+## Connect your Polymarket US account (optional, read-only)
+
+1. Get your identity approved in the Polymarket US app.
+2. Sign in at https://polymarket.us/developer the same way as in the app, and create a key. The Secret Key is shown only once.
+3. Double-click `connect-polymarket.bat` and paste both parts. The bot tests the key before saving it.
+
+Your balance appears in **Guardrails & Settings**. The key is saved in your user folder (`.trade-garage/polymarket-us.json`), not in this project. The bot only reads your balance and positions, but the key itself may be able to trade, so treat it like a password. To disconnect, delete that file and delete the key on the same Polymarket page.
 
 ## How it decides
 

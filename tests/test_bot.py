@@ -1,10 +1,11 @@
 """Run with:  python -m unittest discover tests"""
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
-from bot import clock, feeds, model as M, server, stats
+from bot import account, clock, feeds, model as M, server, stats
 from bot.engine import Engine, Refused
 from bot.store import Store
 
@@ -340,6 +341,55 @@ class Guide(Base):
         r["book"] = feeds.make_book([(0.74, 9)], [(0.75, 9)], self.m.t)
         self.e.test_exit(r, 60)
         self.assertAlmostEqual(s["exit"], 0.74 - 0.11 * 0.74 * 0.26)
+
+
+KEY = {"key_id": "1a2b3c4d-1234-1234-1234-1a2b3c4d5e6f", "secret": "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A="}
+
+
+class AccountLink(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.old = account.KEY_FILE, account._open
+        account.KEY_FILE = Path(self.dir.name) / "k" / "key.json"
+
+    def tearDown(self):
+        account.KEY_FILE, account._open = self.old
+        self.dir.cleanup()
+
+    def test_signature_matches_the_standard(self):                  # RFC 8032, tests 1 and 3
+        s = account.sign(bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"), b"")
+        self.assertEqual(s.hex(), "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        s = account.sign(bytes.fromhex("c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"), bytes.fromhex("af82"))
+        self.assertEqual(s.hex(), "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")
+
+    def test_only_reads(self):
+        seen = []
+
+        def fake(req, timeout):
+            seen.append((req.get_method(), req.full_url))
+            return io.BytesIO(json.dumps({"balances": [{"currency": "USD", "currentBalance": 12.5, "buyingPower": 10}]} if "balances" in req.full_url else
+                                         {"positions": {"a": {"netPosition": "3", "cost": {"value": "1.20"}}, "b": {"netPosition": "0"}}}).encode())
+        account._open = fake
+        account.save(KEY)
+        a = account.Account()
+        a.refresh()
+        self.assertEqual((a.state["state"], a.state["cash"], len(a.state["positions"]), a.state["positions"][0]["cost"]), ("ok", 12.5, 1, 1.2))
+        self.assertEqual(seen, [("GET", "https://api.polymarket.us/v1/account/balances"), ("GET", "https://api.polymarket.us/v1/portfolio/positions")])
+        self.assertNotIn(KEY["secret"], json.dumps(a.state))
+
+    def test_problems_are_explained_without_leaking_the_key(self):
+        for bad in (("nope", KEY["secret"]), (KEY["key_id"], "abc"), (KEY["key_id"], KEY["secret"][:-5])):
+            with self.assertRaises(account.AccountError) as x:
+                account.clean(*bad)
+            self.assertNotIn(bad[1], str(x.exception))
+        self.assertEqual(account.clean(f" {KEY['key_id']}\n", "\x16" + KEY["secret"] + "\r"), (KEY["key_id"], KEY["secret"]))
+        a = account.Account()
+        a.refresh()
+        self.assertEqual(a.state, {"state": "none"})
+        account.KEY_FILE.parent.mkdir()
+        account.KEY_FILE.write_text("{broken")
+        a.refresh()
+        self.assertEqual(a.state["state"], "error")
 
 
 if __name__ == "__main__":

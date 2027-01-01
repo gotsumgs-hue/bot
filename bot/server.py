@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import feeds, stats
+from .account import Account
 from .clock import et, et_day, session
 from .engine import LEN, Blocked, Engine, Refused
 from .model import context
@@ -29,7 +30,7 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = os.name != "nt"
 
 
-def live(e, tf):
+def live(e, tf, acct):
     now = e.now()
     with e.lock:
         r = e.r.get(tf) or {}
@@ -52,7 +53,7 @@ def live(e, tf):
         room, why = e.room("you", now)
         closed = stats.closed(e.db)
         return {"now": now, "et": et(now).strftime("%a %b %d, %I:%M:%S %p"), "venue": e.venue.name, "demo": e.venue.name == "Simulated",
-                "cash": e.cash(), "start_cash": e.guard["start_balance_usd"], "day": e.day_pnl(now), "session": session(now),
+                "account": acct.state["state"], "cash": e.cash(), "start_cash": e.guard["start_balance_usd"], "day": e.day_pnl(now), "session": session(now),
                 "tf": tf, "start": r.get("start"), "len": LEN[tf], "a": a, "call": r.get("call"), "gates": r.get("gates", []), "side": r.get("side"),
                 "book": r.get("book"), "px": px, "ctx": context(e.candles),
                 "tape": [[t[1], t[2], t[3], t[4]] for t in list(e.tape)[-25:]][::-1], "open": ops, "fee": e.fee_rate(r.get("market")), "room": room, "room_why": why,
@@ -135,7 +136,8 @@ def candles(e, g):
     return rows[-300:]
 
 
-def make_handler(e, port):
+def make_handler(e, port, acct=None):
+    acct = acct or Account()
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class H(BaseHTTPRequestHandler):
@@ -167,7 +169,9 @@ def make_handler(e, port):
             try:
                 if u.path == "/api/live":
                     tf = q.get("tf", ["5m"])[0]
-                    return self.send(live(e, tf if tf in LEN else "5m"))
+                    return self.send(live(e, tf if tf in LEN else "5m", acct))
+                if u.path == "/api/account":
+                    return self.send(acct.state)
                 if u.path == "/api/activity":
                     kind = q.get("kind", [""])[0]
                     return self.send(e.db.q("SELECT * FROM events WHERE ?='' OR kind=? ORDER BY id DESC LIMIT 400", kind, kind))
@@ -261,7 +265,12 @@ def main():
         e = Engine(Store(path), d, d, guard, d.now, max(0.1, 1 / o.speed), ROOT / "data" / "demo-logs")
     else:
         e = Engine(Store(path), feeds.Coinbase(), feeds.PolymarketUS() if o.venue == "us" else feeds.Polymarket(), guard, logs=ROOT / "logs")
-    srv.RequestHandlerClass = make_handler(e, o.port)
+    acct = Account()
+    if o.demo:
+        acct.state = {"state": "demo"}
+    else:
+        threading.Thread(target=acct.run, daemon=True).start()
+    srv.RequestHandlerClass = make_handler(e, o.port, acct)
     threading.Thread(target=e.run, daemon=True).start()
     url = f"http://127.0.0.1:{o.port}"
     print(f"\n  Paper trading bot running at {url}\n  Keep this window open. Press Ctrl+C to stop.\n")

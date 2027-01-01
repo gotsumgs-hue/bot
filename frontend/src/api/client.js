@@ -16,6 +16,7 @@ export const api = {
   calendar: () => call('/api/calendar'),
   trades: () => call('/api/trades'),
   activity: (kind = '') => call(`/api/activity?kind=${kind}`),
+  account: () => call('/api/account'),
   ready: () => call('/api/ready'),
   submit: ({ tf, side, usd, limit, expect }) =>
     post('/api/paper/orders/submit', {
