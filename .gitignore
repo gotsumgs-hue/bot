@@ -1,0 +1,15 @@
+# Your trades, settings and logs
+data/
+logs/
+
+# Built or installed
+web/
+node_modules/
+__pycache__/
+*.zip
+
+# Never commit secrets
+.env
+.env.*
+*.pem
+*.key

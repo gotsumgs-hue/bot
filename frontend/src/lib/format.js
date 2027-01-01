@@ -1,0 +1,12 @@
+export const usd = (v, sign) => (v == null ? '–' : `${v < 0 ? '-' : sign ? '+' : ''}$${Math.abs(v).toFixed(2)}`);
+export const cents = (v, d = 0) => (v == null ? '–' : `${(v * 100).toFixed(d)}c`);
+export const pct = (v, d = 0) => (v == null ? '–' : `${(v * 100).toFixed(d)}%`);
+export const signed = (v, d = 0) => (v == null ? '–' : `${v >= 0 ? '+' : ''}${v.toFixed(d)}`);
+export const whole = (v) => (v == null ? '–' : Math.round(v).toLocaleString('en-US'));
+export const tone = (v) => (v == null || v === 0 ? '' : v > 0 ? 'good' : 'bad');
+export const sideName = (s) => (s === 'up' ? '▲ UP' : '▼ DOWN');
+export const mmss = (s) => (s == null ? '–' : `${Math.max(0, Math.floor(s / 60))}:${String(Math.max(0, Math.floor(s % 60))).padStart(2, '0')}`);
+const ET = { timeZone: 'America/New_York' };
+export const clock = (ts, sec) => new Date(ts * 1000).toLocaleTimeString('en-US', { ...ET, hour: 'numeric', minute: '2-digit', ...(sec ? { second: '2-digit' } : {}) });
+export const day = (ts) => new Date(ts * 1000).toLocaleDateString('en-US', { ...ET, month: 'short', day: 'numeric' });
+export const ago = (s) => (s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`);

@@ -1,0 +1,316 @@
+"""Run with:  python -m unittest discover tests"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from bot import clock, feeds, model as M, server, stats
+from bot.engine import Engine, Refused
+from bot.store import Store
+
+GUARD = {"allow_live": False, "start_balance_usd": 100.0, "max_notional_usd": 25.0, "max_daily_loss_usd": 5.0,
+         "max_orders_per_day": 6, "cooldown_minutes": 20}
+T0 = 1798797600                     # a round start for both 5m and 15m
+
+
+class Fake:
+    """Market under the test's full control."""
+    name, official_line = "Fake", False
+
+    def __init__(self):
+        self.t, self.px, self.result, self.down = T0 - 400, 47000.0, None, False
+        self.bids, self.asks, self.id = [(0.80, 500)], [(0.81, 500)], 0
+
+    def now(self): return self.t
+    def candles(self): return []
+    def market(self, tf, start): return {"slug": f"{tf}-{start}", "fee": None}
+    def outcome(self, m): return self.result
+
+    def trades(self, n=100):
+        if self.down: raise RuntimeError("offline")
+        self.id += 1
+        return [(self.id, self.t, self.px, 1.0, 1)]
+
+    def book(self, m):
+        if self.down: raise RuntimeError("offline")
+        return feeds.make_book(self.bids, self.asks, self.t)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.m = Fake()
+        self.e = self.make()
+        self.e.save_cfg(bot_on=False)
+
+    def make(self):
+        return Engine(Store(Path(self.dir.name) / "t.db"), self.m, self.m, GUARD, self.m.now, logs=Path(self.dir.name) / "logs")
+
+    def log_rows(self, name):
+        return [json.loads(x) for x in (Path(self.dir.name) / "logs" / name).read_text().splitlines()]
+
+    def tearDown(self):
+        self.e.pool.shutdown()
+        self.e.db.c.close()
+        self.dir.cleanup()
+
+    def to(self, t, drift=0.0):
+        while self.m.t < t:
+            self.m.t += 1
+            self.m.px += drift + (3 if self.m.t % 2 else -3)
+            self.e.step()
+
+    def trade(self, i=-1):
+        return self.e.db.q("SELECT * FROM trades ORDER BY id")[i]
+
+
+class Money(Base):
+    def test_win_and_loss_add_up(self):
+        for result, sign in (("up", 1), ("down", -1)):
+            self.m.result = None
+            self.to(self.m.t + 20 if sign > 0 else self.m.t + 1)
+            self.e.buy("5m", "up", 3)
+            t = self.trade()
+            self.assertAlmostEqual(t["cost"] + t["fee_in"], 3, 6)
+            self.assertAlmostEqual(t["fee_in"], t["qty"] * 0.11 * .81 * .19, 6)
+            before = self.e.cash()
+            self.m.result = result
+            self.to(t["start"] + 306)
+            t = self.trade()
+            self.assertEqual(t["status"], "closed")
+            self.assertAlmostEqual(t["pnl"], (t["qty"] if sign > 0 else 0) - 3, 6)
+            self.assertAlmostEqual(self.e.cash(), before + (t["qty"] if sign > 0 else 0), 6)
+            self.assertAlmostEqual(t["pnl"], t["hold_pnl"], 6)
+
+    def test_order_walks_the_book_and_respects_price_cap(self):
+        self.to(T0 + 5)
+        self.m.asks = [(0.50, 2), (0.52, 2), (0.60, 500)]
+        self.e.buy("5m", "up", 5)
+        t = self.trade()
+        self.assertAlmostEqual(t["qty"], 4)
+        self.assertAlmostEqual(t["entry"], 0.51)
+
+    def test_down_price_is_mirror_of_up(self):
+        b = feeds.make_book([(0.80, 5)], [(0.83, 7)], 0)
+        self.assertEqual(b["down"], {"bids": [[0.17, 7.0]], "asks": [[0.2, 5.0]]})
+
+    def test_partial_sell_then_settle(self):
+        self.to(T0 + 5)
+        self.e.buy("5m", "up", 4)
+        q = self.trade()["qty"]
+        self.e.sell(1, "half", frac=0.5)
+        self.assertAlmostEqual(self.trade()["rem"], q / 2)
+        self.m.result = "down"
+        self.to(T0 + 306)
+        self.assertAlmostEqual(self.trade()["pnl"], q / 2 * .80 - q / 2 * .11 * .8 * .2 - 4, 6)
+
+    def test_result_is_never_guessed(self):
+        self.to(T0 + 5)
+        self.e.buy("5m", "up", 3)
+        self.to(T0 + 420)
+        self.assertEqual(self.trade()["status"], "open")
+        with self.assertRaises(Refused):
+            self.e.sell(1, "late")
+
+
+    def test_old_prices_are_refused(self):
+        self.to(T0 + 5)
+        live = self.m.book
+        self.m.book = lambda m: {**live(m), "ts": self.m.t - 20}
+        with self.assertRaises(Refused):
+            self.e.buy("5m", "up", 3)
+
+
+class Guardrails(Base):
+    def test_daily_loss_counts_open_trades_and_survives_restart(self):
+        self.to(T0 + 5)
+        self.e.buy("5m", "up", 1000)
+        self.assertAlmostEqual(self.trade()["cost"] + self.trade()["fee_in"], 5, 5)
+        with self.assertRaises(Refused):
+            self.e.buy("15m", "up", 2)
+        self.m.result = "down"
+        self.to(T0 + 306)
+        self.assertAlmostEqual(self.e.day_pnl(self.m.t), -5, 5)
+        e2 = self.make()
+        self.assertEqual(e2.room("bot", self.m.t)[0], 0)
+        self.assertGreater(e2.room("you", self.m.t + 86400)[0], 0)
+        e2.pool.shutdown(); e2.db.c.close()
+
+    def test_bot_cap_and_cooldown(self):
+        self.to(T0 + 5)
+        self.e.buy("5m", "up", 1.5, "bot")
+        self.assertIn("Cooldown", self.e.room("bot", self.m.t)[1])
+        self.assertEqual(self.e.room("bot", self.m.t + 1201)[1], "")
+        for _ in range(5):
+            self.e.db.insert("trades", source="bot", status="closed", ts_open=self.m.t, day_open=clock.et_day(self.m.t),
+                             cost=0, fee_in=0, pnl=0, day="x", market="{}", tf="5m", start=T0, slug="z", outcome="up")
+        self.assertIn("cap", self.e.room("bot", self.m.t + 1201)[1])
+
+    def test_kill_sells_and_blocks(self):
+        self.to(T0 + 5)
+        self.e.buy("5m", "up", 2)
+        self.e.place_limit("5m", "up", 0.5, 1)
+        self.e.kill(True)
+        self.assertEqual(self.trade()["status"], "closed")
+        self.assertEqual(self.e.db.q("SELECT * FROM orders WHERE status='working'"), [])
+        with self.assertRaises(Refused):
+            self.e.buy("5m", "up", 2)
+
+    def test_live_flag_refuses_to_start(self):
+        with self.assertRaises(SystemExit):
+            Engine(self.e.db, self.m, self.m, {**GUARD, "allow_live": True})
+
+
+class TradeGarageContract(Base):
+    """The routes and files named in the handoff document."""
+
+    def submit(self, **kw):
+        return server.submit(self.e, {"symbol": "BTC-UPDOWN-5M", "side": "up", "notional_usd": 2, "dry_run": False, **kw})
+
+    def test_dry_run_is_honoured_both_ways(self):
+        self.to(T0 + 5)
+        self.assertEqual(self.submit(dry_run=True)["status"], "DRY_RUN_APPROVED")
+        self.assertFalse(self.e.cfg["dry_run"])
+        self.e.save_cfg(dry_run=True)
+        self.assertEqual(self.submit()["status"], "DRY_RUN_APPROVED")
+        self.assertEqual(self.e.db.q("SELECT * FROM trades"), [])
+        self.e.save_cfg(dry_run=False)
+        self.assertEqual(self.submit()["status"], "SUBMITTED_PAPER")
+
+    def test_files(self):
+        self.to(T0 + 5)
+        self.submit()
+        self.assertEqual(self.submit(notional_usd=50)["status"], "SUBMITTED_PAPER")
+        r = self.submit()
+        self.assertEqual(r["status"], "BLOCKED_GUARDRAIL")
+        self.assertEqual([x["status"] for x in self.log_rows("paper_order_audit.jsonl")], ["SUBMITTED_PAPER"] * 2 + ["BLOCKED_GUARDRAIL"])
+        st = json.loads((Path(self.dir.name) / "logs" / "guardrail_state.json").read_text())
+        self.assertIn("BTC-UPDOWN-5M", st["last_order_by_symbol"])
+        self.m.result = "up"
+        self.to(T0 + 306)
+        o = self.log_rows("trade_outcomes.jsonl")
+        self.assertEqual([x["win"] for x in o], [True, True])
+        self.assertAlmostEqual(o[0]["realized_pnl"], self.e.db.one("SELECT pnl FROM trades WHERE id=?", o[0]["trade_id"])["pnl"], 3)
+
+    def test_alpaca_symbol_is_not_silently_remapped(self):
+        self.assertEqual(self.submit(symbol="BTC/USD", side="buy")["status"], "REJECTED")
+
+    def test_guard_status(self):
+        g = server.guard_status(self.e)
+        self.assertEqual((g["allow_live"], g["max_notional_usd"], g["orders"]), (False, 25.0, 0))
+
+    def test_bot_dry_run_logs_once_a_round(self):
+        self.to(T0)
+        self.e.save_cfg(bot_on=True, dry_run=True)
+        self.m.bids, self.m.asks = [(0.79, 500)], [(0.80, 500)]
+        self.to(T0 + 299, drift=0.6)
+        self.assertEqual(len(self.e.db.q("SELECT * FROM events WHERE kind='dry' AND tf='5m'")), 1)
+
+    def test_daily_calendar_file(self):
+        t = 1798865700                                   # 11:55 PM Eastern
+        self.assertEqual(clock.et(t).strftime("%H:%M"), "23:55")
+        self.e.daily_task(t - 60)
+        self.assertFalse((Path(self.dir.name) / "logs" / "daily_calendar.json").exists())
+        self.e.daily_task(t)
+        self.e.daily_task(t + 5)
+        self.assertEqual(len(self.e.db.q("SELECT * FROM events WHERE kind='calendar'")), 1)
+
+
+class Bot(Base):
+    def test_takes_a_good_setup_once_and_scores_the_round(self):
+        self.to(T0)
+        self.e.save_cfg(bot_on=True)
+        self.m.bids, self.m.asks = [(0.79, 500)], [(0.80, 500)]
+        self.m.result = "up"
+        self.to(T0 + 306, drift=0.6)
+        bot = self.e.db.q("SELECT * FROM trades WHERE source='bot' AND tf='5m'")
+        self.assertEqual(len(bot), 1)
+        self.assertEqual((bot[0]["side"], bot[0]["status"]), ("up", "closed"))
+        r = self.e.db.one("SELECT * FROM rounds WHERE tf='5m' AND start=?", T0)
+        self.assertEqual(r["outcome"], "up")
+        self.assertIsNotNone(r["snap"])
+        self.assertEqual(self.e.n, self.e.db.val("SELECT COUNT(*) FROM rounds WHERE snap IS NOT NULL AND outcome IS NOT NULL"))
+
+    def test_no_trade_when_price_leaves_no_edge(self):
+        self.e.save_cfg(bot_on=True)
+        self.m.bids, self.m.asks = [(0.97, 500)], [(0.98, 500)]
+        self.to(T0 + 300, drift=0.6)
+        self.assertEqual(self.e.db.q("SELECT * FROM trades"), [])
+
+    def test_no_trade_on_dead_feed(self):
+        self.to(T0 + 1)
+        self.e.save_cfg(bot_on=True)
+        self.to(T0 + 170, drift=0.6)
+        self.m.down = True
+        self.to(T0 + 299)
+        self.assertEqual(self.e.db.q("SELECT * FROM trades"), [])
+        self.assertTrue(self.e.errors)
+
+    def test_exits(self):
+        for name, val, bid in (("stop", 30, .25), ("take", 90, .92), ("trail", 10, .68)):
+            self.to(self.m.t + 2)
+            self.m.bids, self.m.asks = [(0.80, 500)], [(0.81, 500)]
+            self.e.save_cfg(my_exits={k: [k == name, val] for k in ("stop", "take", "trail", "timed")})
+            self.e.buy("15m", "up", 1.5)
+            self.to(self.m.t + 2)
+            self.assertEqual(self.trade()["status"], "open")
+            self.m.bids = [(bid, 500)]
+            self.m.asks = [(bid + .01, 500)]
+            self.to(self.m.t + 2)
+            self.assertEqual(self.trade()["status"], "closed", name)
+
+    def test_limit_waits_for_its_price(self):
+        self.to(T0 + 5)
+        self.e.place_limit("5m", "up", 0.60, 2)
+        self.to(T0 + 10)
+        self.assertEqual(self.e.db.q("SELECT * FROM trades"), [])
+        self.m.asks = [(0.59, 500)]; self.m.bids = [(0.58, 500)]
+        self.to(T0 + 12)
+        self.assertAlmostEqual(self.trade()["entry"], 0.59)
+
+
+class Maths(unittest.TestCase):
+    def test_twap(self):
+        h = [(0, 10.0), (10, 20.0), (20, 30.0)]
+        self.assertAlmostEqual(M.twap(h, 0, 20), 15)
+        self.assertIsNone(M.twap(h, -60, 0))                       # joined late
+        self.assertIsNone(M.twap([(0, 1.0), (50, 2.0)], 0, 60))    # hole in the data
+
+    def test_fair_matches_simulation(self):
+        import random
+        r = random.Random(1)
+        for left in (120, 30):
+            wins, n = 0, 4000
+            for _ in range(n):
+                p, tot = 47040.0, 47040.0 * max(0, 60 - left)
+                for s in range(left):
+                    p += r.gauss(0, 5)
+                    if left - s <= 60: tot += p
+                wins += tot / 60 >= 47000
+            self.assertAlmostEqual(M.fair_up(47040.0, 47000.0, left, 5.0, 47040.0)[0], wins / n, delta=0.035)
+
+    def test_learning_moves_toward_what_happened(self):
+        x = dict.fromkeys(M.FEATURES, 1.0)
+        w = M.learn(M.PRIOR, x, False, 0)
+        self.assertLess(M.predict(w, x), M.predict(M.PRIOR, x))
+
+    def test_eastern_time(self):
+        self.assertEqual(clock.et(1798797600).strftime("%Y-%m-%d %H:%M"), "2027-01-01 05:00")
+        self.assertEqual(clock.et(1782907200).strftime("%H:%M"), "08:00")   # July, daylight time
+
+    def test_ninety_percent_wins_can_still_fail(self):
+        d = tempfile.TemporaryDirectory()
+        db = Store(Path(d.name) / "x.db")
+        for i in range(200):
+            db.insert("trades", source="bot", status="closed", ts_close=i, cost=.9, fee_in=.01, fee_out=0, entry=.9,
+                      pnl=-.91 if i % 10 == 0 else .09)
+        r = stats.readiness(db, 100)
+        ok = {n: k for n, k, _ in r["items"]}
+        self.assertTrue(ok["Win rate is 80% or better"])
+        self.assertFalse(ok["Profitable after fees"])
+        self.assertFalse(r["ready"])
+        db.c.close(); d.cleanup()
+
+
+if __name__ == "__main__":
+    unittest.main()

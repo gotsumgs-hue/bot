@@ -1,1 +1,88 @@
-# bot
+# Trade-Garage paper bot
+
+Practice trading on Polymarket "BTC Up or Down" 5 and 15 minute rounds, at live prices, with pretend money.
+
+It never signs in to your Polymarket account and cannot place a real order. Paper trades show up here, not on polymarket.us, because Polymarket has no practice mode.
+
+## Start it (Windows)
+
+1. Install Python 3.10 or newer from python.org if you don't have it. Nothing else needs installing.
+2. Unzip this folder anywhere.
+3. Double-click `start.bat`. Your browser opens http://127.0.0.1:8600.
+
+Keep the black window open: the bot only trades while it is running. Everything is saved in `data/`.
+
+`start-demo.bat` runs a made-up market at 10x speed so you can learn the screen. Close the real one first. Its results mean nothing.
+
+### Starting from a copy of this repository
+
+The built dashboard (`web/`) isn't stored here, so build it once. You need Node.js:
+
+    cd frontend
+    npm install
+    npm run build
+
+Then double-click `start.bat`. The zip download already includes it.
+
+## How it decides
+
+It estimates the chance of UP from how far Bitcoin is from the line, how much time is left and how jumpy the price is, then blends that with the market's own price. It trades only when every line of the checklist passes:
+
+| Rule | Default | From your guide |
+|---|---|---|
+| Entry window (5m) | 60-120 seconds left | p. 22 |
+| Win chance | 80% or more | your target |
+| Edge after fees | 5c or more | p. 22 |
+| Z distance | 1 or more, on the right side | p. 22 |
+| 30s and 60s momentum | both agree | p. 22 |
+| Spread | 2c or less | p. 22 |
+| Line crosses | 4 or fewer | p. 15 |
+| Data | under 5 seconds old, clock within 3 seconds | p. 20 |
+
+It holds to the result unless you switch on exits in Settings.
+
+## Paper fills
+
+A buy takes the real sellers in the order book, level by level, and pays the listed taker fee. Sells take real buyers. Results come from Polymarket's official settlement, never from a guess. Real orders could still do worse: this can't model your network delay or other traders reacting to you.
+
+## Guardrails: `config/guardrails.json`
+
+Same limits as your handoff document: $25 a trade, $5 lost a day, 6 bot orders a day, 20 minutes between them. Open trades count toward the $5 as if they will lose, so most trades end up at $5 or less. Your manual trades share the dollar limits but not the order count or wait.
+
+## Check the strategy on past rounds
+
+    python -m tools.backtest --hours 6
+
+First run, 285 real Polymarket US rounds ending January 1, 2027:
+
+| Approach | Trades | Won | Needed to break even | Result |
+|---|---|---|---|---|
+| Any round, favoured side | 285 | 82% | 83% | -0.5% |
+| Win chance 80%+, ignoring price | 237 | 95% | 94% | +0.5% |
+| The bot's rules, edge 0c+ | 14 | 71% | 86% | -16.7% |
+| The bot's rules, edge 5c+ (default) | 2 | 0% | 68% | -100% |
+
+The market's own price was a better forecast than the bot (error 0.093 vs 0.097). One day is too short to prove anything, but it shows no edge yet. An 80% win rate is easy to reach here and does not by itself make money.
+
+## Tests
+
+    python -m unittest discover tests
+
+## The dashboard
+
+- **DRY RUN** checks and logs every order without filling it. **PAUSE ENGINE** stops new bot trades but keeps learning. The kill switch is in Guardrails & Settings.
+- Each chart has its own Candle / Area / Line switch and remembers it.
+- **Themes & FX** has three themes and the win celebrations. Only a trade that closes with a profit sets one off.
+- **Clear** in the audit log hides entries on screen. It never deletes anything.
+
+Files written to `logs/`: `paper_order_audit.jsonl`, `guardrail_state.json`, `trade_outcomes.jsonl`, and `daily_calendar.json` (at 11:55 PM Eastern, if the bot is running).
+
+To change the interface you need Node.js: `cd frontend`, `npm install`, `npm run dev`. `npm run build` updates what the bot serves. To reuse it in the original TradeGarage app, see `frontend/INTEGRATION.md`.
+
+## Which Polymarket?
+
+Prices come from international Polymarket because its public feed is live. Polymarket US lets its public feed run up to 30 seconds behind, which would hand a practice bot fake wins. The two were 1-3c apart when compared. Fees are charged at the Polymarket US rate (0.11 x price x (1 - price) a share), since that is what your account pays. The two venues settle on slightly different Bitcoin averages, so a very close round can end differently.
+
+`start.bat --venue us` uses Polymarket US anyway. It refuses prices over 5 seconds old, so it trades less and manual orders often have to be retried. Live US prices need an API key, which belongs to the real-money step.
+
+`--port 8700` changes the port.
