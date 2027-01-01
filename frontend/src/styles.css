@@ -75,3 +75,11 @@ main{--top:134px}.notes+main{--top:180px}
 @media(min-width:1081px) and (max-width:1500px){.engine{gap:8px;flex-wrap:nowrap}.engine>button,.engine>.state{font-size:12px;padding:7px 8px;white-space:nowrap}.engine .grow{flex:1 1 0;min-width:0;font-size:11px}}
 @media(min-width:960px){.grid2>.tall{grid-row:span 3}}
 button.pill{display:inline-block;line-height:inherit}
+
+select{font:inherit;font-size:12px;color:var(--ink);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:5px 7px}
+.quote{display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:space-between;align-items:center;margin-bottom:4px}.quote dl{display:flex;gap:4px 20px;flex-wrap:wrap;margin:0}.quote dt{color:var(--mut);font-size:11px}.quote dd{margin:0;font-weight:600;font-size:15px;font-variant-numeric:tabular-nums}.quote small{font-weight:500;font-size:12px}
+.updown{display:flex;gap:8px}.updown button{border:0;color:#fff;min-width:92px;padding:7px 12px;font-size:13px}.updown .up,.go.up,.buys .up[aria-pressed=true]{background:color-mix(in srgb,var(--bull) 72%,#000)}.updown .down,.go.down,.buys .down[aria-pressed=true]{background:color-mix(in srgb,var(--bear) 70%,#000)}
+.holding{display:flex;flex-wrap:wrap;gap:2px 12px;margin:0 0 4px;padding:4px 9px;font-size:12.5px;background:var(--card2);border:1px solid var(--line);border-radius:7px}
+.buys button{display:flex;justify-content:center;align-items:baseline;gap:8px;text-align:center;font-size:15px}.buys button[aria-pressed=false]{background:var(--card2);color:var(--mut)}.buys b{display:inline;font-size:17px}.go{width:100%;color:#fff;border:0;padding:11px;font-size:15px;font-weight:600;margin-top:12px}.split{justify-content:space-between}dialog details{margin-top:8px}dialog summary{cursor:pointer;color:var(--mut)}
+@media(min-width:1081px){.dash.charts2{height:max(700px,calc(100dvh - var(--top)))}.dash.charts3{height:max(1000px,calc(100dvh - var(--top)))}.dash .card.price{min-height:0}.dash .audit{min-height:200px}}
+@media(max-height:900px) and (min-width:1081px){.charts2 .price:not(.max) .extra{display:none}}

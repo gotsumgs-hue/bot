@@ -5,6 +5,7 @@ import io
 import json
 import os
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -19,9 +20,10 @@ from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {".woff2": "font/woff2", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+VERSION = os.urandom(6).hex()      # new on every start: an open page reloads itself when this changes
 GRAN = {60, 300, 3600, 86400}
 _candles = {}
-PCT = {"min_prob": (0.5, 0.99), "min_edge": (0.0, 0.3), "min_z": (0, 4), "max_spread": (0.01, 0.1), "max_crosses": (0, 50)}
+PCT = {"min_prob": (0.5, 0.99), "min_edge": (-0.05, 0.3), "min_z": (0, 4), "max_spread": (0.01, 0.1), "max_crosses": (0, 50)}
 
 
 class Server(ThreadingHTTPServer):
@@ -45,7 +47,7 @@ def live(e, tf, acct):
             shift = a["line"] - a["own"]
             a["spot"] += shift
             px = [[t, p + shift] for t, p in px]
-        ops = e.db.q("SELECT id,source,tf,start,side,qty,rem,entry,cost,fee_in,fee_out,proceeds,ts_open FROM trades WHERE status='open'")
+        ops = e.db.q("SELECT id,source,tf,start,side,qty,rem,entry,cost,fee_in,fee_out,proceeds,ts_open,stop_px,take_px FROM trades WHERE status='open'")
         for o in ops:
             b = (e.r.get(o["tf"]) or {})
             bids = b["book"][o["side"]]["bids"] if b.get("book") and b["start"] == o["start"] else []
@@ -57,9 +59,9 @@ def live(e, tf, acct):
                 "tf": tf, "start": r.get("start"), "len": LEN[tf], "a": a, "call": r.get("call"), "gates": r.get("gates", []), "side": r.get("side"),
                 "book": r.get("book"), "px": px, "ctx": context(e.candles),
                 "tape": [[t[1], t[2], t[3], t[4]] for t in list(e.tape)[-25:]][::-1], "open": ops, "fee": e.fee_rate(r.get("market")), "room": room, "room_why": why,
-                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.guard,
+                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.limits(), "version": VERSION,
                 "bot_today": e.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND day_open=?", et_day(now)),
-                "marks": e.db.q("SELECT id,ts_open,ts_close,side,source,cost,pnl FROM trades ORDER BY id DESC LIMIT 60"),
+                "marks": e.db.q("SELECT id,tf,ts_open,ts_close,side,source,cost,pnl FROM trades ORDER BY id DESC LIMIT 60"),
                 # Realized results, newest first. The win animation keys off these, never off order submission.
                 "closes": e.db.q("SELECT id,pnl,ts_close,source,tf,side FROM trades WHERE status='closed' ORDER BY ts_close DESC LIMIT 20"),
                 "next_cycle": e.next_cycle(), "price_ok": now - e.price_ok < 10,
@@ -69,17 +71,24 @@ def live(e, tf, acct):
 
 def trades(e):
     return e.db.q("SELECT id,source,tf,side,qty,entry,cost,fee_in+fee_out AS fees,slip,ts_open,ts_close,day,exit_px,reason,status,pnl,"
-                  "hold_pnl,prob,why,session FROM trades ORDER BY id DESC LIMIT 2000")
+                  "hold_pnl,prob,why,session,stop_px,take_px FROM trades ORDER BY id DESC LIMIT 2000")
 
 
 def settings(e, d):
     kw = {}
     for k, v in d.items():
-        if k in ("bot_on", "dry_run"):
+        if k == "mode":
+            e.set_mode(v)
+            e.log("system", "Practice mode: looser rules and limits, so there are more trades to learn from" if v == "practice"
+                  else "Strict mode: the guide's full checklist and the original limits")
+        elif k == "auto_exit":
+            c = {**e.cfg["auto_exit"], **v}
+            kw[k] = {"on": bool(c["on"]), **{n: min(hi, max(lo, float(c[n]))) for n, lo, hi in (("trail", 1, 50), ("take", 1, 90), ("lead", 0, 30))}}
+        elif k in ("bot_on", "dry_run"):
             kw[k] = bool(v)
         elif k in PCT:
             kw[k] = min(PCT[k][1], max(PCT[k][0], float(v)))
-        elif k in ("win_5m", "win_15m"):
+        elif k in ("win_5m", "win_15m", "win_1h"):
             lo, hi = sorted(int(x) for x in v)
             kw[k] = [max(5, lo), min(LEN[k[4:]] - 15, hi)]
         elif k in ("bot_exits", "my_exits"):
@@ -97,9 +106,9 @@ def settings(e, d):
 
 def guard_status(e):
     """GET /api/paper/guard/status"""
-    g, now = e.guard, e.now()
+    g, now = e.limits(), e.now()
     room, why = e.room("bot", now)
-    return {"mode": "paper", "allow_live": False, "armed": e.cfg["bot_on"] and not e.cfg["killed"], "dry_run": e.cfg["dry_run"],
+    return {"mode": "paper", "rules": e.cfg["mode"], "allow_live": False, "armed": e.cfg["bot_on"] and not e.cfg["killed"], "dry_run": e.cfg["dry_run"],
             "killed": e.cfg["killed"], "max_notional_usd": g["max_notional_usd"], "max_daily_loss_usd": g["max_daily_loss_usd"],
             "max_orders_per_day": g["max_orders_per_day"], "cooldown_minutes": g["cooldown_minutes"], "day_pnl": e.day_pnl(now),
             "open_risk": e.open_risk(), "can_spend_usd": room, "blocked_reason": why or None, **e.guard_state()}
@@ -108,10 +117,10 @@ def guard_status(e):
 def submit(e, d):
     """POST /api/paper/orders/submit, same body and result as the original TradeGarage route."""
     sym, side = str(d["symbol"]).upper(), str(d["side"]).lower()
-    tf = {"BTC-UPDOWN-5M": "5m", "BTC-UPDOWN-15M": "15m"}.get(sym)
+    tf = {"BTC-UPDOWN-5M": "5m", "BTC-UPDOWN-15M": "15m", "BTC-UPDOWN-1H": "1h"}.get(sym)
     if not tf or side not in ("up", "down"):
         return {"status": "REJECTED", "dry_run": bool(d.get("dry_run")), "order": d, "reasons": [
-            "This engine trades BTC-UPDOWN-5M or BTC-UPDOWN-15M with side up or down. BTC/USD orders belong to the Alpaca backend."]}
+            "This engine trades BTC-UPDOWN-5M, -15M and -1H with side up or down. BTC/USD orders belong to the Alpaca backend."]}
     usd = float(d["notional_usd"])
     if not usd >= 1:
         raise Refused("The smallest order is $1")
@@ -138,6 +147,7 @@ def candles(e, g):
 
 def make_handler(e, port, acct=None):
     acct = acct or Account()
+    seen = {"at": 0}
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class H(BaseHTTPRequestHandler):
@@ -167,7 +177,11 @@ def make_handler(e, port, acct=None):
             u = urlsplit(self.path)
             q = parse_qs(u.query)
             try:
+                if u.path == "/api/ping":             # for the launcher: is it safe to restart, is a page open
+                    return self.send({"version": VERSION, "open_trades": e.db.val("SELECT COUNT(*) FROM trades WHERE status='open'"),
+                                      "page_seen": round(time.time() - seen["at"], 1)})
                 if u.path == "/api/live":
+                    seen["at"] = time.time()
                     tf = q.get("tf", ["5m"])[0]
                     return self.send(live(e, tf if tf in LEN else "5m", acct))
                 if u.path == "/api/account":

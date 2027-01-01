@@ -1,4 +1,4 @@
-const EXITS = [['stop', 'Stop loss: sell if the price falls to', 'c'], ['take', 'Auto-sell: sell when it reaches', 'c'], ['trail', 'Trailing stop: sell if it drops from its best by', 'c'], ['timed', 'Timed exit: sell this long before the close', 's']];
+const EXITS = [['stop', 'Fixed stop loss: sell if the price falls to', 'c'], ['take', 'Fixed auto-sell: sell when it reaches', 'c'], ['timed', 'Timed exit: sell this long before the close', 's']];
 
 export function ExitsForm({ value, onSave }) {
   const set = (k, i, v) => onSave({ ...value, [k]: value[k].map((x, j) => (j === i ? v : x)) });

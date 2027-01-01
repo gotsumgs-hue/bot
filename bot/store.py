@@ -31,6 +31,10 @@ class Store:
         self.c.row_factory = sqlite3.Row
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.executescript(SCHEMA)
+        have = {r["name"] for r in self.c.execute("PRAGMA table_info(trades)")}
+        for col in ("stop_px", "take_px"):               # added later: older databases get them here
+            if col not in have:
+                self.c.execute(f"ALTER TABLE trades ADD COLUMN {col} REAL")
 
     def q(self, sql, *a):
         with self.lock:

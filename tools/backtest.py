@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from bot import feeds, model as M
-from bot.engine import DEFAULTS as C, FEE
+from bot.engine import STRICT as C, FEE
 
 CB, US = feeds.Coinbase.base, feeds.PolymarketUS.base
 

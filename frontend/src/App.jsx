@@ -20,7 +20,7 @@ const VIEWS = { dashboard: Dashboard, learning: Learning, activity: Activity, ca
 export default function App() {
   const [tab, setTab] = useState(() => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : 'dashboard'));
   const [tf, setTf] = useLocal('round', '5m'), [savedTheme, setThemeId] = useLocal('theme', 'slate');
-  const [manual, setManual] = useState(false), [toast, setToast] = useState(null), busy = useRef(false), timer = useRef();
+  const [manual, setManual] = useState(null), version = useRef(null), [toast, setToast] = useState(null), busy = useRef(false), timer = useRef();
   const { data: live, error, reload } = usePoll(() => api.live(tf), 1000, [tf]);
   const themeId = THEMES[savedTheme] ? savedTheme : 'slate', theme = THEMES[themeId], fx = useFx(live);
 
@@ -29,6 +29,12 @@ export default function App() {
     Object.entries({ ...themeVars(theme), '--bull': theme.chart.bull, '--bear': theme.chart.bear }).forEach(([k, v]) => root.style.setProperty(k, v));
     root.dataset.theme = themeId;
   }, [theme, themeId]);
+  // The bot restarts itself after an update. Load the new page when that happens.
+  useEffect(() => {
+    if (!live?.version) return;
+    if (version.current && version.current !== live.version) location.reload();
+    version.current = live.version;
+  }, [live?.version]);
   useEffect(() => { history.replaceState(null, '', `#${tab}`); }, [tab]);
 
   // Runs one action at a time so a double click can't place two orders.
@@ -43,13 +49,13 @@ export default function App() {
   };
   const View = VIEWS[tab];
   const notes = [live?.demo && 'DEMO: made-up market. These results say nothing about real trading.', error && 'Lost contact with the bot. Check that its window is still open.', ...Object.entries(live?.errors || {}).map(([k, v]) => `${k}: ${v}`)].filter(Boolean);
-  const props = { live, tf, setTf, api, act, theme, themeId, setThemeId, fx, motion: fx.motion, openManual: () => setManual(true) };
+  const props = { live, tf, setTf, api, act, theme, themeId, setThemeId, fx, motion: fx.motion, openManual: (t) => { if (t?.tf) setTf(t.tf); setManual({ side: t?.side }); } };
   return (
     <>
       <Header {...{ live, tab, setTab, act, api }} />
       {notes.length > 0 && <div className="notes" role="status">{notes.join('   |   ')}</div>}
       <main>{live ? <View {...props} /> : <p className="mut pad">{error ? 'Waiting for the bot…' : 'Loading…'}</p>}</main>
-      {manual && live && <ManualTrade {...props} onClose={() => setManual(false)} />}
+      {manual && live && <ManualTrade {...props} first={manual.side} onClose={() => setManual(null)} />}
       <WinFxOverlay active={fx.active} theme={theme} />
       <div className={`toast ${toast ? 'show' : ''}`} role="status" popover="manual" ref={(n) => { if (n?.showPopover) { toast ? n.showPopover() : n.hidePopover(); } }}>{toast}</div>
     </>

@@ -1,4 +1,5 @@
 import { cents, mmss, pct, sideName, signed, tone, usd, whole } from '../lib/format.js';
+import { ROUNDS } from '../lib/markets.js';
 import { Card, Num, Seg, Stats, Table } from './ui.jsx';
 
 export const feeOf = (live, p) => live.fee * p * (1 - p);
@@ -6,7 +7,7 @@ export const feeOf = (live, p) => live.fee * p * (1 - p);
 export function RoundCard({ live, tf, setTf }) {
   const a = live.a || {};
   return (
-    <Card title="Current Round" right={<Seg value={tf} onChange={setTf} options={[['5m', 'BTC 5m'], ['15m', 'BTC 15m']]} label="Round length" />}>
+    <Card title="Current Round" right={<Seg value={tf} onChange={setTf} options={ROUNDS.map(([k, n]) => [k, n])} label="Round length" />}>
       <Stats big items={[['Closes in', mmss(a.left)], ['Line to beat', whole(a.line)], ['Vs line', a.line ? signed(a.spot - a.line) : '–', a.line ? tone(a.spot - a.line) : ''], ['Up costs', cents(a.up)], ['Down costs', cents(a.down)], ["Bot's chance of up", pct(a.p)]]} />
       <Stats items={[['Start Call', live.call ? `${sideName(live.call.side)} ${pct(live.call.p)}` : '–', '', 'First lean of the round. Not a trade signal.'], ['Edge up', cents(a.edge_up, 1), tone(a.edge_up), 'After fees'], ['Edge down', cents(a.edge_down, 1), tone(a.edge_down), 'After fees'], ['Z vs line', signed(a.z, 2)],
         ['Expected move', a.exp ? `±$${a.exp.toFixed(0)}` : '–'], ['Momentum 30s / 60s', `${signed(a.mom30)} / ${signed(a.mom60)}`], ['Buy/sell flow', signed(a.flow, 2)], ['Book lean 1 / 5', `${signed(a.imb1, 2)} / ${signed(a.imb5, 2)}`], ['Line crosses', a.cross ?? '–'],
@@ -26,9 +27,9 @@ export function Checklist({ live }) {
 export function OpenTrades({ live, act, api }) {
   return (
     <Card title="Open Trades">
-      <Table head={['Trade', '>Shares', '>In', '>Now', '>P&L', '']} empty="No open trades." rows={live.open.map((o) => {
+      <Table head={['Trade', '>Shares', '>In', '>Now', '>Stop', '>Target', '>P&L', '']} empty="No open trades." rows={live.open.map((o) => {
         const v = o.bid == null ? null : o.proceeds + o.rem * (o.bid - feeOf(live, o.bid)) - o.cost - o.fee_in - o.fee_out;
-        return { key: o.id, cells: [`${o.source === 'bot' ? 'Bot' : 'You'} ${o.tf} ${sideName(o.side)}`, o.rem.toFixed(1), cents(o.entry, 1), cents(o.bid), <Num v={v}>{usd(v, true)}</Num>,
+        return { key: o.id, cells: [`${o.source === 'bot' ? 'Bot' : 'You'} ${o.tf} ${sideName(o.side)}`, o.rem.toFixed(1), cents(o.entry, 1), cents(o.bid), live.cfg.auto_exit.on ? cents(o.stop_px) : 'off', live.cfg.auto_exit.on ? cents(o.take_px) : 'off', <Num v={v}>{usd(v, true)}</Num>,
           o.waiting ? <span className="mut">Waiting for result</span> : <span className="nowrap"><button onClick={() => act(api.sell(o.id), 'Sold')}>Sell</button> <button onClick={() => act(api.sell(o.id, 0.5), 'Sold half')}>Half</button></span>] };
       })} />
       {live.orders.length > 0 && <Table head={['Waiting order', '>Price', '>Size', '']} rows={live.orders.map((o) => ({ key: o.id, cells: [`${o.tf} ${sideName(o.side)}`, cents(o.price), usd(o.usd), <button onClick={() => act(api.cancel(o.id), 'Cancelled')}>Cancel</button>] }))} />}

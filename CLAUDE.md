@@ -6,3 +6,5 @@
 
 Tests: `python3 -m unittest discover tests`, and `npm test` in `frontend/`.
 Dashboard: source in `frontend/src`, built into `web/` (not stored here) with `npm run build`.
+Releases: every push to `main` is tested, built and published by `.github/workflows/release.yml`, and `launch.py` installs it on the owner's PC within minutes. A bad push reaches them, so check first.
+Practice mode (`PRACTICE` in `bot/engine.py`) has looser limits for paper trades, at the owner's request on 2027-01-01.

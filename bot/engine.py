@@ -11,12 +11,20 @@ from pathlib import Path
 from . import feeds, model as M
 from .clock import et, et_day, session
 
-LEN = {"5m": 300, "15m": 900}
-CHECK = {"5m": 90, "15m": 180}          # seconds left when every round is scored for learning
+LEN = {"5m": 300, "15m": 900, "1h": 3600}       # the rounds Polymarket US offers
+CHECK = {"5m": 90, "15m": 180, "1h": 600}        # seconds left when every round is scored for learning
+# Strict is the guide's checklist with the handoff's limits. Practice is looser on both, so that a
+# paper account makes enough trades to learn from.
+STRICT = {"min_prob": 0.80, "min_edge": 0.05, "min_z": 1.0, "max_spread": 0.02, "max_crosses": 4,
+          "win_5m": [60, 120], "win_15m": [60, 300], "win_1h": [120, 1200]}
+PRACTICE = {"min_prob": 0.65, "min_edge": 0.0, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
+            "win_5m": [30, 210], "win_15m": [60, 660], "win_1h": [120, 2700]}
+PRACTICE_LIMITS = {"max_notional_usd": 5.0, "max_daily_loss_usd": 25.0, "max_orders_per_day": 100, "cooldown_minutes": 0}
 DEFAULTS = {
-    "bot_on": True, "killed": False, "dry_run": False,
-    "min_prob": 0.80, "min_edge": 0.05, "min_z": 1.0, "max_spread": 0.02, "max_crosses": 4,
-    "win_5m": [60, 120], "win_15m": [60, 300],
+    "bot_on": True, "killed": False, "dry_run": False, "mode": "practice", **PRACTICE,
+    # Every trade: sell if the price falls `trail` cents from its best; first target `take` cents above
+    # the entry, then `lead` cents above the bot's win chance whenever that is higher.
+    "auto_exit": {"on": True, "trail": 10, "take": 12, "lead": 3},
     "bot_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
     "my_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
 }
@@ -43,12 +51,15 @@ class Engine:
         self.db, self.price, self.venue, self.guard = store, price, venue, guard
         self.now, self.tick_s = clock, tick
         self.lock = threading.RLock()
-        self.pool = ThreadPoolExecutor(8)
-        self.hist, self.tape = deque(maxlen=20000), deque(maxlen=5000)
+        self.pool = ThreadPoolExecutor(12)
+        self.hist, self.tape = deque(maxlen=60000), deque(maxlen=5000)
         self.last_id, self.price_ok, self.candles, self.candles_ts = 0, 0, [], 0
         self.r, self.errors, self.retry = {}, {}, {}
         self.basis = 0.0            # settlement index minus Coinbase, in dollars
-        self.cfg = {**DEFAULTS, **store.get("settings", {})}
+        saved = store.get("settings", {})
+        self.cfg = {**json.loads(json.dumps(DEFAULTS)), **saved}
+        if saved and "mode" not in saved:                # settings from before practice mode existed
+            self.cfg.update(PRACTICE)
         self.w = store.get("weights") or dict(M.PRIOR)
         self.n = store.get("learned", 0)
         self.promoted = store.get("promoted", False)
@@ -100,7 +111,17 @@ class Engine:
             self.cfg.update(kw)
             self.db.put("settings", self.cfg)
 
+    def set_mode(self, mode):
+        if mode not in ("practice", "strict"):
+            raise Refused("Mode is practice or strict")
+        self.save_cfg(mode=mode, **(PRACTICE if mode == "practice" else STRICT))
+
     # ---------------------------------------------------------------- account
+    def limits(self):
+        """The limits in force. Only practice mode is looser than config/guardrails.json."""
+        g = self.guard
+        return {**g, **PRACTICE_LIMITS, **g.get("practice", {})} if self.cfg["mode"] == "practice" else g
+
     def cash(self):
         return self.guard["start_balance_usd"] + self.db.val(
             "SELECT SUM(proceeds-cost-fee_in-fee_out) FROM trades")
@@ -114,7 +135,7 @@ class Engine:
     def room(self, source, now):
         """(dollars that may be spent right now, why not). The daily loss limit counts open
         trades as if they will lose, so it holds even when a trade goes to zero."""
-        g = self.guard
+        g = self.limits()
         if self.cfg["killed"]:
             return 0, "Kill switch is on"
         if source == "bot":
@@ -158,7 +179,10 @@ class Engine:
             if not r or r["start"] != start:
                 with self.lock:
                     r = self.r[tf] = {"start": start, "market": None, "book": None, "line": None, "call": None,
-                                      "own": None, "look": 0, "snap": None, "a": None, "gates": [], "saved": False, "done": False}
+                                      "own": None, "look": 0, "kept": False, "snap": None, "a": None, "gates": [], "saved": False, "done": False}
+                    k = self.db.get("line_" + tf)        # measured before a restart, so still good
+                    if k and k[0] == start:
+                        r["own"], r["line"], r["kept"] = k[1], k[2], True
             # The official line is published a moment after the round opens, so keep asking.
             if now >= r["look"] and (not r["market"] or (self.venue.official_line and r["line"] is None)):
                 r["look"] = now + 3
@@ -205,6 +229,9 @@ class Engine:
             r["line"] = r["market"].get("line") if self.venue.official_line and r["market"] else r["own"]
             if r["line"] and r["own"]:
                 self.basis = r["line"] - r["own"]
+        if r["line"] and not r["kept"]:
+            r["kept"] = True
+            self.db.put("line_" + tf, [start, r["own"], r["line"]])
         sig = M.sigma_per_sec(hist, now)
         a = {"left": left, "spot": spot, "line": r["line"], "sigma": sig, "age": now - self.price_ok,
              "book_age": now - r["book"]["ts"] if r["book"] else None}
@@ -343,7 +370,8 @@ class Engine:
                 return self.audit("DRY_RUN_APPROVED", tf, side, cost + fee, source, entry=entry, qty=qty)
             tid = self.db.insert("trades", source=source, tf=tf, slug=r["market"]["slug"], start=r["start"], side=side,
                                  qty=qty, entry=entry, cost=cost, fee_in=fee, ts_open=now, day_open=et_day(now),
-                                 slip=entry - seen, rem=qty, best=entry, status="open",
+                                 stop_px=max(0.01, entry - self.cfg["auto_exit"]["trail"] / 100),
+                                 take_px=min(0.99, entry + self.cfg["auto_exit"]["take"] / 100), slip=entry - seen, rem=qty, best=entry, status="open",
                                  prob=None if p is None else p if side == "up" else 1 - p, why=why,
                                  market=json.dumps(r["market"]), session=session(now))
             self.log("buy", f"{who} bought {qty:.1f} {side.upper()} at {entry * 100:.1f}c "
@@ -448,9 +476,14 @@ class Engine:
             best = max(t["best"], bid)
             if best > t["best"]:
                 self.db.update("trades", "id", t["id"], best=best)
+            stop, take = self.ratchet(t, best, r["a"] or {})
             x = self.cfg["bot_exits" if t["source"] == "bot" else "my_exits"]
             why, floor = None, 0.0
-            if x["stop"][0] and bid * 100 <= x["stop"][1]:
+            if self.cfg["auto_exit"]["on"] and bid <= stop + 1e-9:
+                why = f"trailing stop at {stop * 100:.0f}c"
+            elif self.cfg["auto_exit"]["on"] and bid >= take - 1e-9:
+                why, floor = f"take profit at {take * 100:.0f}c", take
+            elif x["stop"][0] and bid * 100 <= x["stop"][1]:
                 why = "stop loss"
             elif x["take"][0] and bid * 100 >= x["take"][1] - 1e-9:
                 why, floor = "auto-sell", x["take"][1] / 100
@@ -464,14 +497,26 @@ class Engine:
                 except Refused:
                     pass                                     # no buyers: try again next tick
 
+    def ratchet(self, t, best, a):
+        """Move a trade's stop and target. Both only ever go up: the new value is used only
+        when it is higher than the one already stored, whatever the settings say by then."""
+        c = self.cfg["auto_exit"]
+        old = t["stop_px"] or 0.0, t["take_px"] or 0.0
+        stop = max(old[0], best - c["trail"] / 100, 0.01)
+        take = old[1] or min(0.99, t["entry"] + c["take"] / 100)
+        if a.get("p") is not None and a.get("age", 99) < MAX_AGE:
+            p = a["p"] if t["side"] == "up" else 1 - a["p"]
+            take = max(take, min(0.99, p + c["lead"] / 100))
+        if (stop, take) != old:
+            self.db.update("trades", "id", t["id"], stop_px=stop, take_px=take)
+        return stop, take
+
     def decide(self, tf, now):
         r = self.r[tf]
         side, G = self.gates(tf, now)
         room, why = self.room("bot", now)
         if not self.cfg["bot_on"]:
             why = "Bot is paused"
-        elif not why and self.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND status='open'"):
-            why = "Already in a trade"
         elif not why and self.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND slug=?", (r["market"] or {}).get("slug", "")):
             why = "One trade per round"
         elif not why and r.get("dry"):

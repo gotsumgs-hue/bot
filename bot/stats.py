@@ -186,6 +186,6 @@ def performance(db, start):
     for r in rounds(db):
         s = r["snap"]
         if s and s["cost"]:                    # $1 on the bot's pick every round, no rules
-            sig.append((r["start"] + (300 if r["tf"] == "5m" else 900), ((r["outcome"] == s["side"]) - s["cost"]) / s["cost"]))
+            sig.append((r["start"] + {"5m": 300, "15m": 900, "1h": 3600}[r["tf"]], ((r["outcome"] == s["side"]) - s["cost"]) / s["cost"]))
     return {"all": run((t["ts_close"], t["pnl"]) for t in ts), "bot": run((t["ts_close"], t["pnl"]) for t in ts if t["source"] == "bot"),
             "signals": run(sorted(sig))}

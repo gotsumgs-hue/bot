@@ -1,0 +1,32 @@
+name: Test and publish
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+concurrency:
+  group: release
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: python3 -m unittest discover tests
+      - run: npm ci && npm test && npm run build
+        working-directory: frontend
+      # The bot on your PC installs this download by itself (see launch.py).
+      - name: Publish the ready-to-run app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: build-${{ github.run_number }}
+        run: |
+          mkdir -p out/trade-garage-bot
+          git archive HEAD | tar -x -C out/trade-garage-bot
+          cp -r web out/trade-garage-bot/
+          echo "$TAG" > out/trade-garage-bot/VERSION
+          (cd out && zip -qr trade-garage-bot.zip trade-garage-bot)
+          gh release create "$TAG" out/trade-garage-bot.zip --target "$GITHUB_SHA" --latest --title "$TAG" --notes "$(git log -1 --format=%s)"

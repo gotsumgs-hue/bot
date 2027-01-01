@@ -3,8 +3,10 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
+import launch
 from bot import account, clock, feeds, model as M, server, stats
 from bot.engine import Engine, Refused
 from bot.store import Store
@@ -42,6 +44,7 @@ class Base(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.m = Fake()
         self.e = self.make()
+        self.e.set_mode("strict")
         self.e.save_cfg(bot_on=False)
 
     def make(self):
@@ -341,6 +344,115 @@ class Guide(Base):
         r["book"] = feeds.make_book([(0.74, 9)], [(0.75, 9)], self.m.t)
         self.e.test_exit(r, 60)
         self.assertAlmostEqual(s["exit"], 0.74 - 0.11 * 0.74 * 0.26)
+
+
+class AutoExit(Base):
+    def at(self, bid):
+        self.m.bids, self.m.asks = [(bid, 500)], [(round(bid + .01, 2), 500)]
+        self.to(self.m.t + 1)
+        return self.trade() if self.e.db.val("SELECT COUNT(*) FROM trades") else None
+
+    def test_stop_and_target_only_ever_go_up(self):
+        import random
+        self.to(T0 + 5)
+        self.at(.60)
+        self.e.buy("15m", "up", 3)
+        t = self.trade()
+        self.assertAlmostEqual(t["stop_px"], t["entry"] - .10)
+        rnd, last, bid = random.Random(4), t, .60
+        for i in range(200):
+            bid = min(.95, max(last["stop_px"] + .011, round(bid + rnd.choice((-.02, -.01, .01, .02)), 2)))
+            if bid >= last["take_px"]: break
+            if i == 50: self.e.save_cfg(auto_exit={"on": True, "trail": 40, "take": 2, "lead": 0})   # looser settings must not loosen it
+            t = self.at(round(bid, 2))
+            if t["status"] != "open": break
+            self.assertGreaterEqual(t["stop_px"], last["stop_px"])
+            self.assertGreaterEqual(t["take_px"], last["take_px"])
+            last = t
+        self.assertGreater(i, 20)
+
+    def test_stop_follows_then_sells(self):
+        self.to(T0 + 5)
+        self.at(.60)
+        self.e.cfg["auto_exit"]["take"] = 38
+        self.e.buy("15m", "up", 3)
+        self.assertAlmostEqual(self.at(.80)["stop_px"], .70)
+        self.assertEqual(self.at(.71)["status"], "open")
+        t = self.at(.70)
+        self.assertEqual((t["status"], t["reason"]), ("closed", "trailing stop at 70c"))
+        self.assertGreater(t["pnl"], 0)
+
+    def test_target_rises_with_the_win_chance_and_survives_a_restart(self):
+        self.to(T0 + 5)
+        self.at(.60)
+        self.e.buy("15m", "up", 3)
+        t = self.trade()
+        for p, want in ((.90, .93), (.50, .93), (.999, .99)):
+            self.e.ratchet(self.trade(), t["best"], {"p": p, "age": 0})
+            self.assertAlmostEqual(self.trade()["take_px"], want)
+        e2 = self.make()
+        e2.ratchet(self.trade(), .1, {"p": .1, "age": 0})
+        self.assertAlmostEqual(self.trade()["take_px"], .99)
+        e2.pool.shutdown(); e2.db.c.close()
+
+
+class Practice(Base):
+    def test_several_trades_at_once_within_practice_limits(self):
+        self.e.set_mode("practice")
+        self.to(T0 + 5)
+        for tf in ("5m", "15m", "1h"):
+            self.e.buy(tf, "up", 50, "bot")
+        ts = self.e.db.q("SELECT * FROM trades WHERE status='open'")
+        self.assertEqual(len(ts), 3)
+        self.assertTrue(all(abs(t["cost"] + t["fee_in"] - 5) < 1e-6 for t in ts))
+        self.assertAlmostEqual(self.e.room("bot", self.m.t)[0], 5)
+        self.assertEqual(self.e.guard["max_daily_loss_usd"], 5.0)            # the real limits are untouched
+        self.e.set_mode("strict")
+        self.assertEqual(self.e.room("bot", self.m.t)[0], 0)
+
+    def test_line_survives_a_restart(self):
+        self.to(T0 + 5)
+        e2 = self.make()
+        e2.fetch(self.m.t)
+        self.assertAlmostEqual(e2.r["1h"]["own"], self.e.r["1h"]["own"])
+        e2.pool.shutdown(); e2.db.c.close()
+
+
+class Updater(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name)
+        for f, v in (("bot/server.py", "old"), ("bot/gone.py", "old"), ("web/index.html", "old"), ("config/guardrails.json", "mine"), ("data/paper.db", "trades"), ("start.bat", "old")):
+            (self.root / f).parent.mkdir(exist_ok=True)
+            (self.root / f).write_text(v)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def zip(self, **extra):
+        b = io.BytesIO()
+        with zipfile.ZipFile(b, "w") as z:
+            for f, v in {"bot/server.py": "x = 1", "web/index.html": "new", "config/guardrails.json": "theirs", "start.bat": "new", "launch.py": "x = 2", **extra}.items():
+                z.writestr("bot-main/" + f, v)
+        return b.getvalue()
+
+    def read(self, f):
+        return (self.root / f).read_text()
+
+    def test_update_keeps_trades_and_limits_and_can_be_undone(self):
+        undo = launch.install(self.zip(), self.root)
+        self.assertEqual((self.read("bot/server.py"), self.read("web/index.html"), self.read("launch.py")), ("x = 1", "new", "x = 2"))
+        self.assertEqual((self.read("config/guardrails.json"), self.read("data/paper.db"), self.read("start.bat")), ("mine", "trades", "old"))
+        self.assertFalse((self.root / "bot/gone.py").exists())
+        undo()
+        self.assertEqual((self.read("bot/server.py"), self.read("bot/gone.py"), self.read("web/index.html")), ("old", "old", "old"))
+
+    def test_bad_downloads_change_nothing(self):
+        for bad in (b"not a zip", self.zip(**{"bot/server.py": "def broken(:"}), self.zip(**{"../../evil.py": "x"})):
+            with self.assertRaises(launch.BadUpdate):
+                launch.install(bad, self.root)
+            self.assertEqual(self.read("bot/server.py"), "old")
+        self.assertFalse((self.root.parent / "evil.py").exists())
 
 
 KEY = {"key_id": "1a2b3c4d-1234-1234-1234-1a2b3c4d5e6f", "secret": "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A="}

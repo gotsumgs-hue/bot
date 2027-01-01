@@ -8,7 +8,16 @@ It cannot place a real order. You can connect a Polymarket US account so it show
 
 1. Install Python 3.10 or newer from python.org if you don't have it. Nothing else needs installing.
 2. Unzip this folder anywhere.
-3. Double-click `start.bat`. Your browser opens http://127.0.0.1:8600.
+3. Double-click `start.bat`. Your browser opens http://127.0.0.1:8600. Leave the black window open.
+
+From then on it updates itself. New versions are tested and published by GitHub, installed when no trade is open (or after 15 minutes), and the open page reloads. Your trades, settings and `config/guardrails.json` are kept. To turn updates off, run `start.bat --no-update`.
+
+## Trading modes
+
+- **Practice** (the default): looser rules and limits, so there are enough paper trades to learn from. $5 a trade, $25 daily loss, 100 bot orders a day, and up to three rounds (5-minute, 15-minute, hourly) at once.
+- **Strict**: the guide's full checklist with the limits in `config/guardrails.json`.
+
+Every trade, yours or the bot's, gets a trailing stop 10c below its best price and a take profit that rises with the bot's win chance. Neither can go down during a trade. Change the distances in the Strategies tab. A fast drop can sell below the stop.
 
 Keep the black window open: the bot only trades while it is running. Everything is saved in `data/`.
 
