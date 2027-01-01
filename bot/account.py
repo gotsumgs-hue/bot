@@ -30,6 +30,10 @@ class AccountError(Exception):
     """Something the user can act on."""
 
 
+class NotActive(AccountError):
+    """Polymarket US doesn't know this Key ID (yet)."""
+
+
 # ---------- Ed25519 signing (RFC 8032), so that nothing has to be installed.
 # Written for clarity, not for hiding timing from other programs on a shared server.
 P = 2 ** 255 - 19
@@ -63,6 +67,11 @@ def _pack(q):
     return ((q[1] * z % P) | ((q[0] * z % P & 1) << 255)).to_bytes(32, "little")
 
 
+def public_half(seed):
+    a = (int.from_bytes(hashlib.sha512(seed).digest()[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    return _pack(_mul(a, B))
+
+
 def sign(seed, msg):
     h = hashlib.sha512(seed).digest()
     a = (int.from_bytes(h[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
@@ -84,6 +93,8 @@ def clean(key_id, secret):
         raw = b""
     if len(raw) not in (32, 64):
         raise AccountError("That doesn't look like a whole Secret Key. Copy it again with the copy button.")
+    if len(raw) == 64 and public_half(raw[:32]) != raw[32:]:          # a full key contains its own check
+        raise AccountError("The Secret Key has a wrong character in it. Copy it again with the copy button.")
     return key_id, secret
 
 
@@ -105,7 +116,12 @@ def fetch(key, what, now=feeds.now):
         with _open(req, timeout=10) as r:
             return json.load(r)
     except urllib.error.HTTPError as x:
-        why = {401: "Polymarket US didn't accept this key. Check that you copied both parts, that the key wasn't deleted, and that this computer's clock is right",
+        said = x.read(200).decode("utf-8", "replace").strip().lower() if x.code == 401 else ""
+        if "not found" in said:
+            raise NotActive("Polymarket US says this key doesn't exist. It was deleted, or never finished being created. "
+                            "Create a new one at polymarket.us/developer") from None
+        why = {401: "Polymarket US says the time on the request is wrong. Try again in a minute" if "timestamp" in said else
+                    "Polymarket US didn't accept this key. Check that the Key ID and Secret Key are from the same key",
                403: "Polymarket US refused access. Check in its app that your account is approved, and that you're somewhere it allows",
                429: "Polymarket US asked us to slow down. Trying again shortly"}.get(x.code, f"Polymarket US answered with error {x.code}")
         raise AccountError(why) from None
@@ -183,6 +199,20 @@ class Account:
             time.sleep(3)
 
 
+def connect(key, tries=24, wait=5):
+    """A new key may not work until its page is finished, so give it two minutes."""
+    for i in range(tries):
+        try:
+            return summary(fetch(key, "balances"), fetch(key, "positions"))
+        except NotActive:
+            if i == tries - 1:
+                raise
+            if i == 0:
+                print("\n  Polymarket US doesn't know this key yet. If its page is still open, press"
+                      "\n  \"I've saved my secret key\" now. Checking again for two minutes...", flush=True)
+            time.sleep(wait)
+
+
 def main():
     ap = argparse.ArgumentParser(description="Connect your Polymarket US account (read-only)")
     ap.add_argument("--remove", action="store_true", help="delete the saved key from this computer")
@@ -193,8 +223,8 @@ def main():
     print("\n  Connect Polymarket US (the bot will only read your balance and positions)\n"
           "\n  1. In the Polymarket US app, make sure your identity is approved."
           "\n  2. Open https://polymarket.us/developer and sign in the same way as in the app."
-          "\n  3. Create a key. Keep that page open: the Secret Key is shown only once."
-          "\n\n  Right-click in this window to paste. Never share the Secret Key with anyone.\n")
+          "\n  3. Create a key. The Secret Key is shown only once, so paste both parts here before you leave that page."
+          "\n\n  Right-click in this window to paste. Never share the Secret Key or a screenshot of it.\n")
     try:
         key_id = input("  Key ID: ")
         key_id, secret = clean(key_id, getpass.getpass("  Secret Key (stays hidden as you paste): "))
@@ -203,7 +233,7 @@ def main():
             feeds.sync_clock()                       # the signature is refused if the time is wrong
         except RuntimeError:
             pass
-        s = summary(fetch(key, "balances"), fetch(key, "positions"))
+        s = connect(key)
         save(key)
     except AccountError as x:
         raise SystemExit(f"\n  Not connected. {x}.\n  Nothing was saved.".replace("..", "."))

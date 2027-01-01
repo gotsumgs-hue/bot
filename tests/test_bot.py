@@ -526,6 +526,37 @@ class AccountLink(unittest.TestCase):
         a.refresh()
         self.assertEqual(a.state["state"], "error")
 
+    def test_full_key_with_a_typo_is_caught(self):
+        import base64
+        seed = base64.b64decode(KEY["secret"])
+        full = seed + bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")       # RFC 8032 test 1
+        account.clean(KEY["key_id"], base64.b64encode(full).decode())
+        for i in (0, 20, 40, 63):
+            bad = bytearray(full)
+            bad[i] ^= 1
+            with self.assertRaisesRegex(account.AccountError, "wrong character"):
+                account.clean(KEY["key_id"], base64.b64encode(bytes(bad)).decode())
+
+    def test_waits_for_a_new_key_then_explains(self):
+        import contextlib
+        import urllib.error
+        calls, said = [], b"API key not found\n"
+
+        def fake(req, timeout):
+            calls.append(1)
+            if len(calls) < 3 or said != b"API key not found\n":
+                raise urllib.error.HTTPError(req.full_url, 401, "", {}, io.BytesIO(said))
+            return io.BytesIO(b"{}")
+        account._open = fake
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(account.connect(KEY, wait=0)["cash"])
+            calls.clear()
+            with self.assertRaisesRegex(account.NotActive, "doesn't exist"):
+                account.connect(KEY, tries=2, wait=0)
+        said = b"API key timestamp expired\n"
+        with self.assertRaisesRegex(account.AccountError, "time on the request"):
+            account.connect(KEY, wait=0)
+
 
 if __name__ == "__main__":
     unittest.main()
