@@ -42,14 +42,14 @@ class Blocked(Refused):
 
 
 class Engine:
-    def __init__(self, store, price, venue, guard, clock=time.time, tick=1.0, logs=None):
+    def __init__(self, store, price, venue, guard, clock=feeds.now, tick=1.0, logs=None):
         self.logs = Path(logs) if logs else None     # JSON files other tools can read
         if self.logs:
             self.logs.mkdir(parents=True, exist_ok=True)
         if guard.get("allow_live"):
             raise SystemExit("allow_live is true, but this build is paper-only and has no live trading. Set it to false.")
         self.db, self.price, self.venue, self.guard = store, price, venue, guard
-        self.now, self.tick_s = clock, tick
+        self.now, self.tick_s, self.sync_due = clock, tick, 0
         self.lock = threading.RLock()
         self.pool = ThreadPoolExecutor(12)
         self.hist, self.tape = deque(maxlen=60000), deque(maxlen=5000)
@@ -173,6 +173,9 @@ class Engine:
         if now - self.candles_ts > 20:
             self.candles_ts = now
             jobs["cd"] = self.pool.submit(self._safe, "Candles", self.price.candles)
+        if self.now is feeds.now and time.monotonic() >= self.sync_due:
+            self.sync_due = time.monotonic() + (10 if self._skew() >= 3 else 60)
+            jobs["clock"] = self.pool.submit(self._safe, "Time check", feeds.sync_clock)
         for tf, ln in LEN.items():
             start = int(now // ln * ln)
             r = self.r.get(tf)
@@ -287,17 +290,21 @@ class Engine:
         # Always at least what your US account would pay, so results are not flattered.
         return max(FEE, float((m or {}).get("fee") or 0))
 
+    @staticmethod
+    def _skew():
+        # Cached pages carry old dates, so believe the server that agrees with us best: a clock
+        # that is really wrong disagrees with all of them.
+        return min((abs(v) for v in list(feeds.skew.values())), default=0)
+
     def gates(self, tf, now):
         """The guide's pre-trade checklist. Every line must pass."""
         r, c = self.r[tf], self.cfg
         a = r["a"] or {}
         G = []
         add = lambda name, ok, txt: G.append([name, bool(ok), txt])
-        # Cached pages carry old dates, so believe the server that agrees with us best: a clock
-        # that is really wrong disagrees with all of them.
-        skew = min((abs(v) for v in feeds.skew.values()), default=0)
+        skew = self._skew()
         fresh = a.get("age", 99) < MAX_AGE and (a["book_age"] if a.get("book_age") is not None else 99) < MAX_AGE and skew < 3
-        add("Live data", fresh, f"clock is off by {skew:.0f}s" if skew >= 3 else "fresh" if fresh else "missing or old")
+        add("Live data", fresh, f"clock is off by {skew:.0f}s, correcting" if skew >= 3 else "fresh" if fresh else "missing or old")
         add("Line known", a.get("line") is not None, f"${a['line']:,.0f}" if a.get("line") else "joined too late to measure it")
         if "p" not in a:
             one_sided = r["book"] and a.get("sigma") and a.get("spread") is None

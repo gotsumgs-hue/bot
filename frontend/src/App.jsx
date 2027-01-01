@@ -55,6 +55,7 @@ export default function App() {
       <Header {...{ live, tab, setTab, act, api }} />
       {notes.length > 0 && <div className="notes" role="status">{notes.join('   |   ')}</div>}
       <main>{live ? <View {...props} /> : <p className="mut pad">{error ? 'Waiting for the bot…' : 'Loading…'}</p>}</main>
+      {live && <footer className="mut small">Version: {live.build}{Math.abs(live.clock_off) > 2 && `. Your PC's clock is ${Math.abs(live.clock_off).toFixed(0)}s ${live.clock_off > 0 ? 'fast' : 'slow'}; the bot uses the real time instead.`}</footer>}
       {manual && live && <ManualTrade {...props} first={manual.side} onClose={() => setManual(null)} />}
       <WinFxOverlay active={fx.active} theme={theme} />
       <div className={`toast ${toast ? 'show' : ''}`} role="status" popover="manual" ref={(n) => { if (n?.showPopover) { toast ? n.showPopover() : n.hidePopover(); } }}>{toast}</div>

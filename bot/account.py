@@ -19,6 +19,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from . import feeds
+
 BASE = "https://api.polymarket.us"
 READ = {"balances": "/v1/account/balances", "positions": "/v1/portfolio/positions"}
 KEY_FILE = Path(os.environ.get("TRADE_GARAGE_KEY_FILE") or Path.home() / ".trade-garage" / "polymarket-us.json")
@@ -93,7 +95,7 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _open = urllib.request.build_opener(_NoRedirect).open
 
 
-def fetch(key, what, now=time.time):
+def fetch(key, what, now=feeds.now):
     path, stamp = READ[what], str(int(now() * 1000))
     sig = sign(base64.b64decode(key["secret"])[:32], f"{stamp}GET{path}".encode())
     req = urllib.request.Request(BASE + path, headers={
@@ -164,7 +166,7 @@ class Account:
             if not key:
                 self.state = {"state": "none"}
                 return
-            self.state = {"state": "ok", "at": time.time(), **summary(fetch(key, "balances"), fetch(key, "positions"))}
+            self.state = {"state": "ok", "at": feeds.now(), **summary(fetch(key, "balances"), fetch(key, "positions"))}
         except AccountError as x:
             self.state = {**self.state, "state": "error", "message": str(x)}
 
@@ -197,6 +199,10 @@ def main():
         key_id = input("  Key ID: ")
         key_id, secret = clean(key_id, getpass.getpass("  Secret Key (stays hidden as you paste): "))
         key = {"key_id": key_id, "secret": secret}
+        try:
+            feeds.sync_clock()                       # the signature is refused if the time is wrong
+        except RuntimeError:
+            pass
         s = summary(fetch(key, "balances"), fetch(key, "positions"))
         save(key)
     except AccountError as x:

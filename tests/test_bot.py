@@ -2,9 +2,11 @@
 import io
 import json
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 import launch
 from bot import account, clock, feeds, model as M, server, stats
@@ -394,6 +396,27 @@ class AutoExit(Base):
         e2.ratchet(self.trade(), .1, {"p": .1, "age": 0})
         self.assertAlmostEqual(self.trade()["take_px"], .99)
         e2.pool.shutdown(); e2.db.c.close()
+
+
+class RealTime(unittest.TestCase):
+    def tearDown(self):
+        feeds._sync = None
+        feeds.skew.clear()
+
+    def test_wrong_computer_clock_is_ignored(self):
+        real = time.time()
+        for off in (-16, 16, 3600):
+            with mock.patch.object(feeds, "get_json", return_value={"epoch": real}), mock.patch.object(feeds.time, "time", return_value=real + off):
+                feeds.sync_clock()
+                self.assertAlmostEqual(feeds.now(), real, delta=0.5)
+                self.assertAlmostEqual(feeds.pc_clock_off(), off, delta=0.5)
+
+    def test_failed_check_keeps_the_last_good_time(self):
+        with mock.patch.object(feeds, "get_json", return_value={"epoch": 1000.0}):
+            feeds.sync_clock()
+        with mock.patch.object(feeds, "get_json", side_effect=RuntimeError("offline")), self.assertRaises(RuntimeError):
+            feeds.sync_clock()
+        self.assertAlmostEqual(feeds.now(), 1000, delta=0.5)
 
 
 class Practice(Base):

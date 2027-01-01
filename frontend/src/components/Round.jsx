@@ -16,10 +16,17 @@ export function RoundCard({ live, tf, setTf }) {
   );
 }
 
+// Only missing or wrong data is a fault. Everything else just means no good trade right now.
+const FAULTS = ['Live data'];
+
 export function Checklist({ live }) {
+  const no = live.gates.filter((g) => !g[1]), fault = no.find(([n]) => FAULTS.includes(n));
+  const [tone, text] = !live.gates.length ? ['mut', ''] : fault ? ['bad', `Problem: ${fault[2]}. The bot won't trade until this clears.`]
+    : !no.length ? ['good', 'Everything passes.'] : ['mut', `Working normally. Waiting on ${no.length} of ${live.gates.length} before it trades.`];
   return (
-    <Card title="Bot's Checklist" sub="all must pass">
-      <ul className="checks">{live.gates.map(([n, ok, t]) => <li key={n}><span className={ok ? 'good' : 'bad'} aria-label={ok ? 'pass' : 'fail'}>{ok ? '✓' : '✕'}</span>{n}<em>{t}</em></li>)}{!live.gates.length && <li className="mut">Loading market…</li>}</ul>
+    <Card title="Bot's Checklist" sub={`${live.cfg.mode === 'practice' ? 'Practice' : 'Strict'} rules, all must pass`}>
+      <p className={tone}>{text}</p>
+      <ul className="checks">{live.gates.map(([n, ok, t]) => <li key={n}><span className={ok ? 'good' : FAULTS.includes(n) ? 'bad' : 'mut'} aria-label={ok ? 'pass' : FAULTS.includes(n) ? 'problem' : 'waiting'}>{ok ? '✓' : FAULTS.includes(n) ? '✕' : '○'}</span>{n}<em>{t}</em></li>)}{!live.gates.length && <li className="mut">Loading market…</li>}</ul>
     </Card>
   );
 }

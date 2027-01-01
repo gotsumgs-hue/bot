@@ -20,6 +20,7 @@ from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 TYPES = {".woff2": "font/woff2", ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml"}
+BUILD = (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").exists() else "from source"
 VERSION = os.urandom(6).hex()      # new on every start: an open page reloads itself when this changes
 GRAN = {60, 300, 3600, 86400}
 _candles = {}
@@ -59,7 +60,7 @@ def live(e, tf, acct):
                 "tf": tf, "start": r.get("start"), "len": LEN[tf], "a": a, "call": r.get("call"), "gates": r.get("gates", []), "side": r.get("side"),
                 "book": r.get("book"), "px": px, "ctx": context(e.candles),
                 "tape": [[t[1], t[2], t[3], t[4]] for t in list(e.tape)[-25:]][::-1], "open": ops, "fee": e.fee_rate(r.get("market")), "room": room, "room_why": why,
-                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.limits(), "version": VERSION,
+                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.limits(), "version": VERSION, "build": BUILD, "clock_off": 0 if e.now is not feeds.now else round(feeds.pc_clock_off(), 1),
                 "bot_today": e.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND day_open=?", et_day(now)),
                 "marks": e.db.q("SELECT id,tf,ts_open,ts_close,side,source,cost,pnl FROM trades ORDER BY id DESC LIMIT 60"),
                 # Realized results, newest first. The win animation keys off these, never off order submission.
@@ -278,6 +279,12 @@ def main():
         d = feeds.Demo(o.speed)
         e = Engine(Store(path), d, d, guard, d.now, max(0.1, 1 / o.speed), ROOT / "data" / "demo-logs")
     else:
+        try:
+            feeds.sync_clock()
+            if abs(feeds.pc_clock_off()) > 2:
+                print(f"  This computer's clock is {abs(feeds.pc_clock_off()):.0f} seconds off. The bot is using the real time instead.")
+        except RuntimeError as x:
+            print(f"  Couldn't check the time yet ({x}). Trying again shortly.")
         e = Engine(Store(path), feeds.Coinbase(), feeds.PolymarketUS() if o.venue == "us" else feeds.Polymarket(), guard, logs=ROOT / "logs")
     acct = Account()
     if o.demo:

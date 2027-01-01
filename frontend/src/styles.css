@@ -83,3 +83,4 @@ select{font:inherit;font-size:12px;color:var(--ink);background:var(--card2);bord
 .buys button{display:flex;justify-content:center;align-items:baseline;gap:8px;text-align:center;font-size:15px}.buys button[aria-pressed=false]{background:var(--card2);color:var(--mut)}.buys b{display:inline;font-size:17px}.go{width:100%;color:#fff;border:0;padding:11px;font-size:15px;font-weight:600;margin-top:12px}.split{justify-content:space-between}dialog details{margin-top:8px}dialog summary{cursor:pointer;color:var(--mut)}
 @media(min-width:1081px){.dash.charts2{height:max(700px,calc(100dvh - var(--top)))}.dash.charts3{height:max(1000px,calc(100dvh - var(--top)))}.dash .card.price{min-height:0}.dash .audit{min-height:200px}}
 @media(max-height:900px) and (min-width:1081px){.charts2 .price:not(.max) .extra{display:none}}
+footer{max-width:1700px;margin:auto;padding:0 24px 20px}

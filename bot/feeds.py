@@ -14,7 +14,31 @@ from .model import fair_up
 
 UA = {"User-Agent": "Mozilla/5.0 (paper-trading-client)", "Accept": "application/json"}
 _pause = {}
-skew = {}      # host -> how far this computer's clock is from the server's, in seconds
+skew = {}      # host -> how far the bot's time is from that server's, in seconds
+_sync = None   # (Coinbase's time, this computer's stopwatch at that moment)
+
+
+def now():
+    """The real time. Taken from Coinbase and carried forward on a stopwatch, so a wrong or
+    changing computer clock doesn't matter. Falls back to the computer's clock."""
+    return _sync[0] + time.monotonic() - _sync[1] if _sync else time.time()
+
+
+def sync_clock():
+    global _sync
+    t0 = time.monotonic()
+    epoch = float(get_json("https://api.exchange.coinbase.com/time")["epoch"])
+    t1 = time.monotonic()
+    if t1 - t0 > 2:
+        raise RuntimeError("the time check took too long")
+    _sync = epoch, (t0 + t1) / 2
+    skew.clear()
+    return True
+
+
+def pc_clock_off():
+    """Seconds this computer's own clock is ahead (+) or behind (-)."""
+    return time.time() - now()
 
 
 class NotFound(RuntimeError):
@@ -28,7 +52,7 @@ def get_json(url, timeout=4):
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
             if r.headers.get("Date"):
-                skew[host] = time.time() - parsedate_to_datetime(r.headers["Date"]).timestamp() - 0.5
+                skew[host] = now() - parsedate_to_datetime(r.headers["Date"]).timestamp() - 0.5
             return json.load(r)
     except urllib.error.HTTPError as e:
         if e.code == 429:
@@ -177,7 +201,7 @@ class Demo:
         return sorted(d.values())
 
     def market(self, tf, start):
-        return {"slug": f"demo-btc-{tf}-{start}", "start": start, "len": 300 if tf == "5m" else 900, "fee": None}
+        return {"slug": f"demo-btc-{tf}-{start}", "start": start, "len": {"5m": 300, "15m": 900, "1h": 3600}[tf], "fee": None}
 
     def book(self, m):
         now = self.now()
