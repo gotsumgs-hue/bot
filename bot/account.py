@@ -119,8 +119,8 @@ def fetch(key, what, now=feeds.now):
     except urllib.error.HTTPError as x:
         said = x.read(200).decode("utf-8", "replace").strip().lower() if x.code == 401 else ""
         if "not found" in said:
-            raise NotActive("Polymarket US says this key doesn't exist. It was deleted, or never finished being created. "
-                            "Create a new one at polymarket.us/developer") from None
+            raise NotActive("Polymarket US doesn't recognise this key yet. If it's listed at polymarket.us/developer, check that your identity "
+                            "is approved in the app, then ask their support. The bot keeps trying") from None
         why = {401: "Polymarket US says the time on the request is wrong. Try again in a minute" if "timestamp" in said else
                     "Polymarket US didn't accept this key. Check that the Key ID and Secret Key are from the same key",
                403: "Polymarket US refused access. Check in its app that your account is approved, and that you're somewhere it allows",
@@ -276,7 +276,15 @@ def main():
             feeds.sync_clock()                       # the signature is refused if the time is wrong
         except RuntimeError:
             pass
-        s = connect(key)
+        try:
+            s = connect(key)
+        except NotActive:
+            save(key)                                # the secret is shown only once, so don't make them start over
+            print("\n  Not connected yet. Polymarket US still doesn't recognise this key."
+                  f"\n  It's saved on this computer only, in {KEY_FILE}"
+                  "\n  While the bot is running it keeps trying, and the dashboard will say CONNECTED once the key is accepted."
+                  "\n  If you delete the key on Polymarket's page, run this again with the new one.")
+            return
         save(key)
     except AccountError as x:
         raise SystemExit(f"\n  Not connected. {x}.\n  Nothing was saved.".replace("..", "."))

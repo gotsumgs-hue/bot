@@ -571,8 +571,20 @@ class AccountLink(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(account.connect(KEY, wait=0)["cash"])
             calls.clear()
-            with self.assertRaisesRegex(account.NotActive, "doesn't exist"):
+            with self.assertRaisesRegex(account.NotActive, "doesn't recognise"):
                 account.connect(KEY, tries=2, wait=0)
+        calls.clear()                                # refused for now: kept, and picked up once it is accepted
+        with mock.patch.object(account, "ask_key_id", lambda: KEY["key_id"]), mock.patch.object(account, "ask_secret", lambda k: KEY["secret"]), \
+                mock.patch.object(account, "connect", side_effect=account.NotActive("x")), mock.patch.object(account.feeds, "sync_clock"), \
+                mock.patch.object(sys, "argv", ["account"]), contextlib.redirect_stdout(io.StringIO()) as out:
+            account.main()
+        self.assertNotIn(KEY["secret"], out.getvalue())
+        a = account.Account()
+        a.refresh()
+        self.assertEqual(a.state["state"], "error")
+        calls.extend([1, 1])
+        a.refresh()
+        self.assertEqual(a.state["state"], "ok")
         said = b"API key timestamp expired\n"
         with self.assertRaisesRegex(account.AccountError, "time on the request"):
             account.connect(KEY, wait=0)
