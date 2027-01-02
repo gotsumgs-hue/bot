@@ -19,6 +19,10 @@ From then on it updates itself. New versions are tested and published by GitHub,
 
 To test rules on past rounds, run `python -m tools.replay --days 4`. It shows each result next to how often chance does as well.
 
+`python -m tools.blind FILES` trades saved months in time order without looking ahead, learning only from finished rounds. The result is in the Learning tab. Save files with `python -m tools.replay --days 2 --skip 30 --save FILE`.
+
+After 7 bot losses in a row the bot stops trading for 2 hours. It keeps watching, scoring and learning. Change this in the Strategies tab.
+
 The Moon rules from @hedgeorsink's video are scored in the Learning tab and can be switched on as a filter in the Strategies tab. They start off: over 30 days of real rounds they didn't help.
 
 Every trade, yours or the bot's, gets a trailing stop 20c below its best price and a take profit that rises with the bot's win chance. Neither can go down during a trade. Change the distances in the Strategies tab. A fast drop can sell below the stop.

@@ -401,6 +401,47 @@ class AutoExit(Base):
         e2.pool.shutdown(); e2.db.c.close()
 
 
+class LosingStreak(Base):
+    def lose(self, n, pnl=-1.0, source="bot"):
+        for _ in range(n):
+            self.m.t += 1
+            i = self.e.db.insert("trades", source=source, tf="5m", slug="x", start=T0, side="up", qty=2, entry=.9, cost=1, fee_in=0, ts_open=self.m.t,
+                                 day_open="x", rem=0, best=.9, status="open", market="{}", stop_px=.7, proceeds=0)
+            self.e.db.update("trades", "id", i, proceeds=1 + pnl)
+            self.e._close(self.e.db.one("SELECT * FROM trades WHERE id=?", i), .7, "trailing stop at 70c", self.m.t)
+
+    def test_breaks_after_more_than_six_and_comes_back(self):
+        self.e.set_mode("practice")
+        self.lose(6)
+        self.assertEqual((self.e.losing_streak(), self.e.on_break(self.m.t)), (6, 0))
+        self.assertEqual(self.e.room("bot", self.m.t)[1], "")
+        self.lose(1)
+        at = self.m.t
+        self.assertIn("Taking a break after 7 losses", self.e.room("bot", at)[1])
+        self.assertGreater(self.e.room("you", at)[0], 0)                     # your own trades aren't blocked
+        e2 = self.make()                                                      # a restart doesn't end the break
+        self.assertIn("Taking a break", e2.room("bot", at + 60)[1])
+        e2.pool.shutdown(); e2.db.c.close()
+        self.assertNotIn("break", self.e.room("bot", at + 7201)[1])
+        self.assertEqual(self.e.losing_streak(), 0)                           # and the count starts again
+        self.assertEqual(len(self.e.db.q("SELECT * FROM events WHERE msg LIKE '7 losses in a row%'")), 1)
+
+    def test_a_win_resets_it_and_manual_losses_dont_count(self):
+        self.e.set_mode("practice")
+        self.lose(6); self.lose(1, pnl=.5); self.lose(6); self.lose(3, source="you")
+        self.assertEqual((self.e.losing_streak(), self.e.on_break(self.m.t)), (6, 0))
+
+    def test_rounds_are_still_scored_during_a_break(self):
+        self.to(T0)
+        self.e.save_cfg(bot_on=True)
+        self.e.db.put("break", {"at": T0 - 10, "until": T0 + 7200, "losses": 7})
+        self.m.bids, self.m.asks = [(0.79, 500)], [(0.80, 500)]
+        self.m.result = "up"
+        self.to(T0 + 306, drift=0.6)
+        self.assertEqual(self.e.db.q("SELECT * FROM trades"), [])
+        self.assertGreater(self.e.n, 0)
+
+
 class Moon(Base):
     def test_phases_and_hours(self):
         at = lambda s: datetime.fromisoformat(s).timestamp()
@@ -482,15 +523,30 @@ class Practice(Base):
         self.assertEqual(restart(.70, 15), (.70, 15))
         self.assertEqual(restart(.80, 10, "strict"), (.80, 10))
 
+    def test_edge_moves_up_and_learned_model_must_beat_the_market(self):
+        self.e.save_cfg(mode="practice", min_prob=.9, min_edge=0.0, auto_exit={"on": True, "trail": 10, "take": 12, "lead": 3}, preset=2)
+        e = self.make()
+        self.assertEqual((e.cfg["min_edge"], e.cfg["auto_exit"]["trail"]), (.04, 10))         # 10c was the owner's own choice by then
+        e.pool.shutdown(); e.db.c.close()
+        for market, want in ((.9, False), (.7, True)):                                        # the learned model said 80%, and it went up
+            self.e.db.c.execute("DELETE FROM rounds")
+            for i in range(120):
+                self.e.db.insert("rounds", slug=f"{market}-{i}", tf="5m", start=i, outcome="up", snap=json.dumps({"p_learn": .8, "p_start": .6, "p_market": market}))
+            self.e.review()
+            self.assertIs(self.e.promoted, want)
+        self.assertEqual((e.w["fair"], e.w["market"]), (.40, .73))                            # head start from the blind test
+        rows = [[.20, .21, .21]] * 50 + [[.22, .2105, .2105]] * 50                            # a lead this noisy could be luck
+        self.assertFalse(M.clearly_better([[a - .001, b, c] for a, b, c in rows]))
+
     def test_trades_remember_their_rules(self):
         self.e.set_mode("practice")
         self.e.cfg["auto_exit"]["trail"] = 20
         self.to(T0 + 5)
         self.e.buy("15m", "up", 3, "bot")
-        self.assertEqual(self.trade()["rules"], "Practice: 90%+, 20c stop")
+        self.assertEqual(self.trade()["rules"], "Practice: 90%+, 4c edge, 20c stop")
         self.e.sell(1, "trailing stop at 60c")
         d = stats.learning(self.e.db, self.e)
-        self.assertEqual((d["by_rules"][0]["name"], d["by_exit"][0]["name"]), ("Practice: 90%+, 20c stop", "trailing stop"))
+        self.assertEqual((d["by_rules"][0]["name"], d["by_exit"][0]["name"]), ("Practice: 90%+, 4c edge, 20c stop", "trailing stop"))
 
     def test_line_survives_a_restart(self):
         self.to(T0 + 5)

@@ -60,7 +60,7 @@ def live(e, tf, acct):
                 "tf": tf, "start": r.get("start"), "len": LEN[tf], "a": a, "call": r.get("call"), "gates": r.get("gates", []), "side": r.get("side"),
                 "book": r.get("book"), "px": px, "ctx": context(e.candles),
                 "tape": [[t[1], t[2], t[3], t[4]] for t in list(e.tape)[-25:]][::-1], "open": ops, "fee": e.fee_rate(r.get("market")), "room": room, "room_why": why,
-                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.limits(), "version": VERSION, "build": BUILD, "clock_off": 0 if e.now is not feeds.now else round(feeds.pc_clock_off(), 1),
+                "orders": e.db.q("SELECT * FROM orders WHERE status='working'"), "errors": e.errors, "cfg": e.cfg, "guard": e.limits(), "version": VERSION, "build": BUILD, "break_until": e.on_break(e.now()), "streak": e.losing_streak(), "clock_off": 0 if e.now is not feeds.now else round(feeds.pc_clock_off(), 1),
                 "bot_today": e.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND day_open=?", et_day(now)),
                 "marks": e.db.q("SELECT id,tf,ts_open,ts_close,side,source,cost,pnl FROM trades ORDER BY id DESC LIMIT 60"),
                 # Realized results, newest first. The win animation keys off these, never off order submission.
@@ -82,6 +82,9 @@ def settings(e, d):
             e.set_mode(v)
             e.log("system", "Practice mode: looser rules and limits, so there are more trades to learn from" if v == "practice"
                   else "Strict mode: the guide's full checklist and the original limits")
+        elif k == "streak":
+            c = {**e.cfg["streak"], **v}
+            kw[k] = {"on": bool(c["on"]), "losses": int(min(50, max(2, float(c["losses"])))), "hours": min(48, max(0.25, float(c["hours"])))}
         elif k == "auto_exit":
             c = {**e.cfg["auto_exit"], **v}
             kw[k] = {"on": bool(c["on"]), **{n: min(hi, max(lo, float(c[n]))) for n, lo, hi in (("trail", 1, 50), ("take", 1, 90), ("lead", 0, 30))}}

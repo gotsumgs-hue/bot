@@ -2,6 +2,7 @@
 import json
 import math
 from collections import Counter, defaultdict
+from pathlib import Path
 
 from .model import PRIOR
 
@@ -68,6 +69,32 @@ def readiness(db, start):
          f"off by {err * 100:.1f} points over {len(rs)} of 200 rounds" if err is not None else "needs 200 rounds"),
     ]
     return {"items": items, "ready": all(i[1] for i in items), "stats": s}
+
+
+def blind():
+    """Result of the last blind test on past months (tools/blind.py), shipped with the bot."""
+    try:
+        return json.loads((Path(__file__).parent / "blind_test.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def losses(db, last=None):
+    """Why the bot's losing trades lost, biggest cost first. last: only the newest few."""
+    d = defaultdict(list)
+    for t in [t for t in closed(db, "bot") if t["pnl"] <= 0][-(last or 10 ** 9):]:
+        stopped = not t["reason"].startswith("settled")
+        if not stopped:
+            k = "Wrong side, held to the end"
+        elif t["stop_px"] and t["exit_px"] is not None and t["exit_px"] < t["stop_px"] - 0.03:
+            k = "Price jumped past the stop"
+        elif t["outcome"] is None:
+            k = "Sold at a loss, round not finished"
+        else:
+            k = "Sold early, but would have won" if t["outcome"] == t["side"] else "Sold early, and the stop saved money"
+        d[k].append(t)
+    return sorted(({"name": k, "n": len(v), "pnl": sum(t["pnl"] for t in v), "hold": sum(t["hold_pnl"] for t in v) if all(t["hold_pnl"] is not None for t in v) else None}
+                   for k, v in d.items()), key=lambda x: x["pnl"])
 
 
 def group(ts, key):
@@ -159,7 +186,7 @@ def learning(db, eng):
             "brier": {k: brier(rs, k) for k in ("p", "p_start", "p_learn", "p_market")}, "calibration": calibration(rs),
             "audit": audit, "guide": guide, "exits": exits, "sessions": sess, "start_call": {"n": len(calls), "right": call}, "curve": curve,
             "by_tf": group(ts, lambda t: t["tf"]), "by_side": group(ts, lambda t: t["side"].upper()),
-            "by_rules": group(ts, lambda t: t["rules"] or "Before this was recorded"),
+            "losses": losses(db), "blind": blind(), "by_rules": group(ts, lambda t: t["rules"] or "Before this was recorded"),
             "by_exit": group(closed(db), lambda t: "settlement" if t["reason"].startswith("settled") else t["reason"].split(" at ")[0])}
 
 

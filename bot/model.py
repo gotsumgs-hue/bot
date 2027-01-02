@@ -91,6 +91,22 @@ def predict(w, x):
     return clamp(sigmoid(w["bias"] + sum(w[k] * x[k] for k in FEATURES)), 0.01, 0.99)
 
 
+# Where the learned model starts: what it had learned by the end of the two-month blind test. It beat
+# the starting model on rounds it hadn't seen, but not the market, so it still has to earn its place.
+SEED = {**PRIOR, "fair": 0.40, "market": 0.73}
+
+
+def clearly_better(rows):
+    """rows: (learned, starting, market) squared errors on unseen rounds. True only if the learned
+    model's lead over each of the others is bigger than luck would explain (two standard errors)."""
+    for k in (1, 2):
+        d = [r[0] - r[k] for r in rows]
+        m = sum(d) / len(d)
+        if m + 2 * math.sqrt(sum((x - m) ** 2 for x in d) / len(d) / len(d)) >= 0:
+            return False
+    return True
+
+
 def learn(w, x, up, n):
     """One small gradient step, pulled gently back to the prior so that a lucky
     streak cannot rewrite the model."""

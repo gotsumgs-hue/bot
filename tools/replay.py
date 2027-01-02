@@ -20,8 +20,8 @@ from bot.clock import session
 from bot.engine import DEFAULTS, FEE, LEN, PRACTICE
 from bot.moon import moon
 
-OLD = {"min_prob": 0.65, "trail": 10}
-NEW = {"min_prob": PRACTICE["min_prob"], "trail": DEFAULTS["auto_exit"]["trail"]}
+OLD = {"min_prob": 0.65, "min_edge": 0.0, "trail": 10}
+NEW = {"min_prob": PRACTICE["min_prob"], "min_edge": PRACTICE["min_edge"], "trail": DEFAULTS["auto_exit"]["trail"]}
 
 
 def get(url):
@@ -74,21 +74,22 @@ def prepare(d):
                 continue
             moves = [a - b for a, b in zip(closes, closes[1:])]
             f, z, _ = M.fair_up(c[3], line, left, max(0.5, math.sqrt(sum(x * x for x in moves) / len(moves) / 60)))
-            x = {"fair": M.logit(f), "market": M.logit(M.clamp((ua + 1 - da) / 2, .01, .99)), "momentum": 0, "flow": 0, "book": 0}
-            pts.append({"t": t, "left": left, "up": ua, "down": da, "z": z, "mom": c[3] - c[2], "p": M.predict(M.PRIOR, x)})
+            x = {"fair": M.logit(f), "market": M.logit(M.clamp((ua + 1 - da) / 2, .01, .99)), "flow": 0, "book": 0,
+                 "momentum": 0}
+            pts.append({"t": t, "left": left, "up": ua, "down": da, "z": z, "mom": c[3] - c[2], "p": M.predict(M.PRIOR, x), "x": x})
         out.append((r, pts))
     return out
 
 
 def trade(r, pts, rule):
-    """(time, side, profit per $1 spent), or None if the rules never let the bot in."""
+    """(time, side, profit per $1 spent, Kelly share), or None if the rules never let the bot in."""
     lo, hi = PRACTICE["win_" + r["tf"]]
     for i, x in enumerate(pts):
         side = "up" if x["p"] >= 0.5 else "down"
         sg, win = (1, x["p"]) if side == "up" else (-1, 1 - x["p"])
         ask = x[side]
         cost = ask + M.fee_per_share(ask, FEE)
-        if not (lo <= x["left"] <= hi and win >= rule["min_prob"] and win >= cost + PRACTICE["min_edge"] and x["z"] * sg >= PRACTICE["min_z"]
+        if not (lo <= x["left"] <= hi and win >= rule["min_prob"] and win >= cost + rule["min_edge"] and x["z"] * sg >= PRACTICE["min_z"]
                 and x["mom"] * sg > 0 and x["up"] + x["down"] - 1 <= PRACTICE["max_spread"] + 1e-9):
             continue
         back, best, stop, take = float(r["up"] == (side == "up")), ask, ask - rule["trail"] / 100, min(.99, ask + .12)
@@ -99,7 +100,7 @@ def trade(r, pts, rule):
             if bid <= stop + 1e-9 or bid >= take - 1e-9:
                 back = bid - M.fee_per_share(bid, FEE)
                 break
-        return x["t"], side, back / cost - 1
+        return x["t"], side, back / cost - 1, (win - cost) / (1 - cost)
     return None
 
 
@@ -118,7 +119,7 @@ def report(data):
     days = (data[-1][0]["s"] - data[0][0]["s"]) / 86400
     print(f"{len(data)} real rounds over {days:.0f} days\n")
     shifts = [s / 2 for s in range(4, 56)]           # calendars that are 2 to 27.5 days wrong
-    for name, rule in (("OLD RULES: 65%+, 10c stop", OLD), ("NEW RULES: 90%+, 20c stop", NEW)):
+    for name, rule in (("FIRST RULES: 65%+, 10c stop", OLD), ("TODAY'S RULES: {min_prob:.0%}+, {min_edge:.2f} edge, {trail}c stop".format(**NEW), NEW)):
         T = [(t, r["tf"]) for r, pts in data for t in [trade(r, pts, rule)] if t]
         v = [t[2] for t, _ in T]
         print(name)

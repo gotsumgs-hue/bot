@@ -8,27 +8,29 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import feeds, model as M
+from . import feeds, model as M, stats
 from .clock import et, et_day, session
 from .moon import moon
 
 LEN = {"5m": 300, "15m": 900, "1h": 3600}       # the rounds Polymarket US offers
 CHECK = {"5m": 90, "15m": 180, "1h": 600}        # seconds left when every round is scored for learning
 # Strict is the guide's checklist with the handoff's limits. Practice has looser limits, so that a
-# paper account makes enough trades to learn from. It started at a 65% win chance and a 10c stop. Over
-# 12,092 real rounds (Dec 2 - Jan 1) that lost 4.3% of the money spent, mostly fees, which are highest
-# near 50c. 90% and 20c lost 1.0%, and the same on the 22 days that weren't used to choose them. That is
-# a smaller loss, not a profit. Repeat it with: python -m tools.replay
+# paper account makes enough trades to learn from. Result per $1 spent on real rounds, November and then
+# December 2026: 65% win chance and a 10c stop -3.6%, -4.4%. 90% and 20c -1.2%, -1.1%. Adding a 4c edge
+# +2.1%, +0.5% (about 200 trades a month, give or take 4-5%). The 4c was picked from November alone, so
+# December is the fair test: promising, not proven. Repeat with tools/replay.py and tools/blind.py
 STRICT = {"min_prob": 0.80, "min_edge": 0.05, "min_z": 1.0, "max_spread": 0.02, "max_crosses": 4,
           "win_5m": [60, 120], "win_15m": [60, 300], "win_1h": [120, 1200]}
-PRACTICE = {"min_prob": 0.90, "min_edge": 0.0, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
+PRACTICE = {"min_prob": 0.90, "min_edge": 0.04, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
             "win_5m": [30, 210], "win_15m": [60, 660], "win_1h": [120, 2700]}
 PRACTICE_LIMITS = {"max_notional_usd": 5.0, "max_daily_loss_usd": 25.0, "max_orders_per_day": 100, "cooldown_minutes": 0}
 DEFAULTS = {
     "bot_on": True, "killed": False, "dry_run": False, "mode": "practice", **PRACTICE,
     # Every trade: sell if the price falls `trail` cents from its best; first target `take` cents above
     # the entry, then `lead` cents above the bot's win chance whenever that is higher.
-    "auto_exit": {"on": True, "trail": 20, "take": 12, "lead": 3}, "preset": 2, "moon_filter": False,
+    "auto_exit": {"on": True, "trail": 20, "take": 12, "lead": 3}, "preset": 3, "moon_filter": False,
+    # After this many bot losses in a row, stop trading for a while. Rounds are still scored and learned from.
+    "streak": {"on": True, "losses": 7, "hours": 2},
     "bot_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
     "my_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
 }
@@ -64,15 +66,20 @@ class Engine:
         self.cfg = {**json.loads(json.dumps(DEFAULTS)), **saved}
         if saved and "mode" not in saved:                # settings from before practice mode existed
             self.cfg.update(PRACTICE)
-        elif saved and saved.get("preset", 1) < 2 and self.cfg["mode"] == "practice":
-            # Move the first practice numbers to the new ones. Anything changed by hand stays.
+        elif saved and saved.get("preset", 1) < DEFAULTS["preset"] and self.cfg["mode"] == "practice":
+            # Move earlier practice numbers to the new ones. Anything changed by hand stays.
             if self.cfg["min_prob"] == 0.65:
                 self.cfg["min_prob"] = PRACTICE["min_prob"]
-            if self.cfg["auto_exit"]["trail"] == 10:
+            if self.cfg["min_edge"] == 0.0:
+                self.cfg["min_edge"] = PRACTICE["min_edge"]
+            if saved.get("preset", 1) < 2 and self.cfg["auto_exit"]["trail"] == 10:
                 self.cfg["auto_exit"]["trail"] = DEFAULTS["auto_exit"]["trail"]
             self.upgraded = True
         self.cfg["preset"] = DEFAULTS["preset"]
-        self.w = store.get("weights") or dict(M.PRIOR)
+        self.w = store.get("weights") or dict(M.SEED)
+        if saved and saved.get("preset", 1) < 3:          # head start from the blind test; the other signals stay as learned here
+            self.w.update({k: M.SEED[k] for k in ("fair", "market")})
+            store.put("weights", self.w)
         self.n = store.get("learned", 0)
         self.promoted = store.get("promoted", False)
         self.stop = False
@@ -80,6 +87,8 @@ class Engine:
         if self.upgraded:
             self.save_cfg()
             self.log("system", f"Practice rules updated. Now: {self.rules()}. Any numbers you changed yourself were kept.")
+        if self.promoted:
+            self.review()
 
     def log(self, kind, msg, tf=None):
         self.db.insert("events", ts=self.now(), kind=kind, tf=tf, msg=msg)
@@ -134,7 +143,7 @@ class Engine:
     def rules(self):
         """A short name for the rules in force, stored with each trade so results can be compared."""
         c = self.cfg
-        return f"{c['mode'].title()}: {c['min_prob'] * 100:.0f}%+, " + (f"{c['auto_exit']['trail']:.0f}c stop" if c["auto_exit"]["on"] else "no automatic stop") + (", Moon filter" if c["moon_filter"] else "")
+        return f"{c['mode'].title()}: {c['min_prob'] * 100:.0f}%+, {c['min_edge'] * 100:.0f}c edge, " + (f"{c['auto_exit']['trail']:.0f}c stop" if c["auto_exit"]["on"] else "no automatic stop") + (", Moon filter" if c["moon_filter"] else "")
 
     # ---------------------------------------------------------------- account
     def limits(self):
@@ -162,6 +171,9 @@ class Engine:
             n = self.db.val("SELECT COUNT(*) FROM trades WHERE source='bot' AND day_open=?", et_day(now))
             if n >= g["max_orders_per_day"]:
                 return 0, f"Daily order cap reached ({n}/{g['max_orders_per_day']})"
+            until = self.on_break(now)
+            if until:
+                return 0, f"Taking a break after {self.db.get('break')['losses']} losses in a row, {math.ceil((until - now) / 60)} min left"
             last = self.db.val("SELECT MAX(ts_open) FROM trades WHERE source='bot'")
             wait = last + g["cooldown_minutes"] * 60 - now if last else 0
             if wait > 0:
@@ -170,6 +182,30 @@ class Engine:
         if left < 1:
             return 0, ("Your open trade already uses today's loss limit" if self.open_risk() else "Daily loss limit: nothing left to risk today")
         return min(g["max_notional_usd"], left, self.cash()), ""
+
+    def on_break(self, now):
+        """When the current losing-streak break ends, or 0. Stored, so a restart can't skip it."""
+        b = self.db.get("break")
+        return b["until"] if b and self.cfg["streak"]["on"] and b["at"] <= now < b["until"] else 0
+
+    def losing_streak(self):
+        """Bot losses in a row since the last win or the last break."""
+        n, since = 0, (self.db.get("break") or {}).get("at", 0)
+        for t in self.db.q("SELECT pnl FROM trades WHERE source='bot' AND status='closed' AND ts_close>? ORDER BY ts_close DESC, id DESC LIMIT 100", since):
+            if t["pnl"] > 0:
+                break
+            n += 1
+        return n
+
+    def maybe_break(self, now):
+        c, n = self.cfg["streak"], self.losing_streak()
+        if not c["on"] or n < c["losses"] or self.on_break(now):
+            return
+        self.db.put("break", {"at": now, "until": now + c["hours"] * 3600, "losses": n})
+        self.review()
+        why = stats.losses(self.db, n)
+        self.log("system", f"{n} losses in a row: no new bot trades for {c['hours']:g} hours. Still watching and scoring every round. "
+                           + "What went wrong: " + "; ".join(f"{x['name'].lower()} ({x['n']})" for x in why) + ".")
 
     # ---------------------------------------------------------------- data
     def _safe(self, key, fn, *a):
@@ -442,6 +478,8 @@ class Engine:
                                               "side": t["side"], "source": t["source"], "cost": round(t["cost"] + t["fee_in"], 4),
                                               "realized_pnl": round(pnl, 4), "win": pnl > 0, "exit_reason": reason})
         self.log("win" if pnl > 0 else "loss", f"Trade #{t['id']} closed: {pnl:+.2f} ({reason})", t["tf"])
+        if t["source"] == "bot" and pnl <= 0:
+            self.maybe_break(now)
 
     def place_limit(self, tf, side, price, usd):
         with self.lock:
@@ -631,19 +669,19 @@ class Engine:
                 self.review()
 
     def review(self):
-        """Use the learned weights only while they beat the starting ones on rounds
-        they had not seen when they made the forecast."""
+        """Use the learned weights only while they clearly beat both the starting ones and the market's own
+        price, on rounds they had not seen when they made the forecast. Beating only the starting
+        ones isn't enough: over two months of 2026 that made forecasts better and trades worse."""
         rows = [(json.loads(r["snap"]), r["outcome"] == "up") for r in
                 self.db.q("SELECT snap,outcome FROM rounds WHERE snap IS NOT NULL AND outcome IS NOT NULL ORDER BY start DESC LIMIT 400")]
         if len(rows) < MIN_LEARN:
             return
-        b = lambda k: sum((s[k] - y) ** 2 for s, y in rows) / len(rows)
-        better = b("p_learn") < b("p_start")
+        better = M.clearly_better([[(s[k] - y) ** 2 for k in ("p_learn", "p_start", "p_market")] for s, y in rows])
         if better != self.promoted:
             self.promoted = better
             self.db.put("promoted", better)
-            self.log("learn", "Switched to the learned model: it has been more accurate on unseen rounds" if better
-                     else "Went back to the starting model: the learned one stopped being more accurate")
+            self.log("learn", "Switched to the learned model: it has clearly beaten the market price on unseen rounds" if better
+                     else "Went back to the starting model: the learned one isn't clearly beating the market price")
 
     def step(self):
         now = self.now()
