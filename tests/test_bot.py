@@ -7,11 +7,12 @@ import tempfile
 import time
 import unittest
 import zipfile
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
 import launch
-from bot import account, clock, feeds, model as M, server, stats
+from bot import account, clock, feeds, model as M, moon, server, stats
 from bot.engine import Engine, Refused
 from bot.store import Store
 
@@ -398,6 +399,41 @@ class AutoExit(Base):
         e2.ratchet(self.trade(), .1, {"p": .1, "age": 0})
         self.assertAlmostEqual(self.trade()["take_px"], .99)
         e2.pool.shutdown(); e2.db.c.close()
+
+
+class Moon(Base):
+    def test_phases_and_hours(self):
+        at = lambda s: datetime.fromisoformat(s).timestamp()
+        # Real dates of the four main phases in 2026-27
+        for day, name in (("2026-12-09", "New moon"), ("2026-12-17", "First quarter"), ("2026-12-24", "Full moon"), ("2026-12-30", "Last quarter")):
+            self.assertEqual(moon.moon(at(day + "T12:00+00:00"))[0], name)
+        self.assertEqual(moon.moon(at("2026-12-24T15:00+00:00")), ("Full moon", "up"))            # 10 AM Eastern
+        self.assertEqual(moon.moon(at("2026-12-24T14:00+00:00"))[1], None)                         # before the open
+        self.assertEqual(moon.moon(at("2026-12-24T21:00+00:00"))[1], None)                         # 4 PM: closed
+        self.assertEqual(moon.moon(at("2026-12-09T19:30+00:00"))[1], None)                         # new moon: last hour only
+        self.assertEqual(moon.moon(at("2026-12-09T20:30+00:00"))[1], "up")
+        self.assertEqual(moon.moon(at("2026-12-26T16:00+00:00"))[1], None)                         # Saturday
+
+    def test_filter_is_off_until_switched_on(self):
+        self.to(T0 + 200, drift=0.6)
+        names = lambda: {g[0]: g[1] for g in self.e.r["5m"]["gates"]}
+        self.assertNotIn("Moon doesn't disagree", names())
+        self.e.save_cfg(moon_filter=True)
+        with mock.patch("bot.engine.moon", return_value=("Full moon", "down")):
+            self.to(T0 + 201, drift=0.6)
+            self.assertIs(names()["Moon doesn't disagree"], False)
+
+    def test_replay_takes_both_sides(self):
+        from tools import replay
+        for up in (True, False):
+            k = 1 if up else -1
+            # Coinbase order: low, high, open, close. Bitcoin moves steadily one way.
+            C = {T0 - 1800 + 60 * i: [47000 + k * 9 * i - 12, 47000 + k * 9 * i + 12, 47000 + k * 9 * (i - 1), 47000 + k * 9 * i] for i in range(40)}
+            px = [(T0 + 60 * i, .92 if up else .09, .09 if up else .92) for i in range(1, 5)]
+            (r, pts), = replay.prepare({"R": [{"tf": "5m", "s": T0, "up": up, "px": px}], "C": C})
+            t = replay.trade(r, pts, replay.NEW)
+            self.assertEqual(t[1], "up" if up else "down")
+            self.assertGreater(t[2], 0)
 
 
 class RealTime(unittest.TestCase):

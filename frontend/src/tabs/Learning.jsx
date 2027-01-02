@@ -32,7 +32,7 @@ export function Learning({ api, theme, motion }) {
       <div className="grid2">
         <Card title="Your Trading Guide" className="tall" sub="how the bot uses each lesson"><Table head={['Guide', 'Lesson', 'Use']} rows={PLAYBOOK.map(([pg, l, u]) => [<span className="mut nowrap">{pg}</span>, l, <span className={`nowrap ${TONE[u] || 'mut'}`}>{u}</span>])} />
           <p className="mut">Oscillators are left out of the decision because, as the guide says, they all repeat the same price move.</p></Card>
-        <Card title="Guide Lessons Being Tested" sub="profit per share, and rounds"><Table head={['Lesson', '>When it agreed', ">When it didn't"]} empty="Starts filling in once rounds are scored." rows={(d.guide || []).map((x) => [x.name, share(x.with), share(x.against)])} />
+        <Card title="Lessons Being Tested" sub="profit per share, and rounds"><Table head={['Lesson', '>When it agreed', ">When it didn't"]} empty="Starts filling in once rounds are scored." rows={(d.guide || []).map((x) => [x.name, share(x.with), share(x.against)])} />
           {d.exits && <Stats items={[['Hold to the end', `${signed(d.exits.hold * 100, 1)}c`], ['Sell at +10c / -7c', `${signed(d.exits.sold * 100, 1)}c`], ['Rounds', d.exits.n]]} />}
           <p className="mut">Recorded on every round, traded or not. None of these decide trades yet. Don't read much into fewer than 100 rounds.</p></Card>
         <Card title="Is the bot more accurate than the market?" sub="forecast error, lower is better" right={<ChartTypeSwitcher value={type} onChange={setType} label="Accuracy" />}>

@@ -17,6 +17,10 @@ From then on it updates itself. New versions are tested and published by GitHub,
 - **Practice** (the default): a 90% win chance or better, where fees are lowest, with looser limits so there are enough paper trades to learn from. $5 a trade, $25 daily loss, 100 bot orders a day, and up to three rounds (5-minute, 15-minute, hourly) at once.
 - **Strict**: the guide's full checklist with the limits in `config/guardrails.json`.
 
+To test rules on past rounds, run `python -m tools.replay --days 4`. It shows each result next to how often chance does as well.
+
+The Moon rules from @hedgeorsink's video are scored in the Learning tab and can be switched on as a filter in the Strategies tab. They start off: over 30 days of real rounds they didn't help.
+
 Every trade, yours or the bot's, gets a trailing stop 20c below its best price and a take profit that rises with the bot's win chance. Neither can go down during a trade. Change the distances in the Strategies tab. A fast drop can sell below the stop.
 
 Keep the black window open: the bot only trades while it is running. Everything is saved in `data/`.

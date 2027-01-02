@@ -1,6 +1,8 @@
 """Probability model, indicators and the online learner."""
 import math
 
+from .moon import moon
+
 FEATURES = ["fair", "market", "momentum", "flow", "book"]
 # Starting point: trust distance-to-line and the market's own price about equally.
 PRIOR = {"bias": 0.0, "fair": 0.6, "market": 0.4, "momentum": 0.0, "flow": 0.0, "book": 0.0}
@@ -128,7 +130,7 @@ def context(c):
 
 
 def lessons(c, side, now):
-    """The guide's chart lessons, checked against one trade idea: True means the lesson
+    """The guide's chart lessons and the Moon video's rules, checked against one trade idea: True means the lesson
     supports it, False means it warns against it, None means it has nothing to say.
     They are recorded and scored, and do not decide trades until they prove useful.
     c: 1-minute candles [t,o,h,l,c,v], oldest first."""
@@ -155,4 +157,5 @@ def lessons(c, side, now):
     fake = swept_up if side == "up" else swept_dn        # broke out our way, then fell back
     return {"15-minute trend": None if not trend else trend == sg, "9 EMA vs 21 EMA": (ema(cl, 9) - ema(cl, 21)) * sg > 0,
             "VWAP side": None if vwap is None else (last - vwap) * sg > 0, "Volume follow-through": done[-1][5] >= avg20,
-            "No fakeout": False if fake else True if swept_up or swept_dn else None}
+            "No fakeout": False if fake else True if swept_up or swept_dn else None,
+            "Moon phase (video)": None if moon(now)[1] is None else moon(now)[1] == side}

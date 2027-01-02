@@ -85,7 +85,7 @@ def settings(e, d):
         elif k == "auto_exit":
             c = {**e.cfg["auto_exit"], **v}
             kw[k] = {"on": bool(c["on"]), **{n: min(hi, max(lo, float(c[n]))) for n, lo, hi in (("trail", 1, 50), ("take", 1, 90), ("lead", 0, 30))}}
-        elif k in ("bot_on", "dry_run"):
+        elif k in ("bot_on", "dry_run", "moon_filter"):
             kw[k] = bool(v)
         elif k in PCT:
             kw[k] = min(PCT[k][1], max(PCT[k][0], float(v)))

@@ -2,7 +2,7 @@ import { AutoExits } from '../components/AutoExits.jsx';
 import { ExitsForm } from '../components/ExitsForm.jsx';
 import { PerformanceChart } from '../components/PerformanceChart.jsx';
 import { SettingField } from '../components/SettingField.jsx';
-import { Card, Num, Seg, Stats, Table } from '../components/ui.jsx';
+import { Card, Num, Seg, Stats, Table, Toggle } from '../components/ui.jsx';
 import { usePoll } from '../hooks/usePoll.js';
 import { pct, usd } from '../lib/format.js';
 
@@ -27,6 +27,8 @@ export function Strategies(p) {
           <SettingField label="Lowest win chance" value={r100(c.min_prob)} unit="%" onSave={save('min_prob', 100)} /><SettingField label="Smallest edge after fees" value={r100(c.min_edge)} step=".5" unit="c" onSave={save('min_edge', 100)} />
           <SettingField label="Smallest Z distance from the line" value={c.min_z} step=".1" onSave={save('min_z')} /><SettingField label="Widest spread" value={r100(c.max_spread)} unit="c" onSave={save('max_spread', 100)} /><SettingField label="Most line crosses" value={c.max_crosses} onSave={save('max_crosses')} />
           {[['win_5m', '5-minute'], ['win_15m', '15-minute'], ['win_1h', '1-hour']].map(([k, n]) => ['ends', 'starts'].map((w, i) => <SettingField key={k + i} label={`${n} entry window ${w} at`} value={c[k][i]} unit="s left" onSave={win(k, i)} />))}
+          <Toggle on={!!c.moon_filter} onChange={(v) => act(api.settings({ moon_filter: v }), v ? 'Moon filter on' : 'Moon filter off')}>Skip trades the Moon rules disagree with</Toggle>
+          <p className="mut">The Moon rules come from the video you added. They showed no reliable edge in the backtest, so this starts off.</p>
           <p className="mut">Changing rules after seeing results makes the record less trustworthy. Every change is logged.</p></Card>
         <Card title="Extra exits for the bot's trades"><ExitsForm value={c.bot_exits} onSave={(v) => act(api.settings({ bot_exits: v }), 'Saved')} /><p className="mut">Added on top of the automatic ones.</p></Card>
         <Card title="Bot trades by rules" sub="did the change help?">{group(d?.by_rules)}</Card><Card title="Bot trades by round length">{group(d?.by_tf)}</Card><Card title="Bot trades by side">{group(d?.by_side)}</Card><Card title="All trades by how they ended">{group(d?.by_exit)}</Card>

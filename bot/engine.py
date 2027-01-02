@@ -10,13 +10,15 @@ from pathlib import Path
 
 from . import feeds, model as M
 from .clock import et, et_day, session
+from .moon import moon
 
 LEN = {"5m": 300, "15m": 900, "1h": 3600}       # the rounds Polymarket US offers
 CHECK = {"5m": 90, "15m": 180, "1h": 600}        # seconds left when every round is scored for learning
 # Strict is the guide's checklist with the handoff's limits. Practice has looser limits, so that a
 # paper account makes enough trades to learn from. It started at a 65% win chance and a 10c stop. Over
-# 3,264 real rounds (Dec 25 - Jan 1) that lost 4.4% of the money spent, nearly all of it fees, which
-# are highest near 50c. 90% and 20c came out about even (+0.1%, give or take 2.9%): not a proven profit.
+# 12,092 real rounds (Dec 2 - Jan 1) that lost 4.3% of the money spent, mostly fees, which are highest
+# near 50c. 90% and 20c lost 1.0%, and the same on the 22 days that weren't used to choose them. That is
+# a smaller loss, not a profit. Repeat it with: python -m tools.replay
 STRICT = {"min_prob": 0.80, "min_edge": 0.05, "min_z": 1.0, "max_spread": 0.02, "max_crosses": 4,
           "win_5m": [60, 120], "win_15m": [60, 300], "win_1h": [120, 1200]}
 PRACTICE = {"min_prob": 0.90, "min_edge": 0.0, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
@@ -26,7 +28,7 @@ DEFAULTS = {
     "bot_on": True, "killed": False, "dry_run": False, "mode": "practice", **PRACTICE,
     # Every trade: sell if the price falls `trail` cents from its best; first target `take` cents above
     # the entry, then `lead` cents above the bot's win chance whenever that is higher.
-    "auto_exit": {"on": True, "trail": 20, "take": 12, "lead": 3}, "preset": 2,
+    "auto_exit": {"on": True, "trail": 20, "take": 12, "lead": 3}, "preset": 2, "moon_filter": False,
     "bot_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
     "my_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
 }
@@ -132,7 +134,7 @@ class Engine:
     def rules(self):
         """A short name for the rules in force, stored with each trade so results can be compared."""
         c = self.cfg
-        return f"{c['mode'].title()}: {c['min_prob'] * 100:.0f}%+, " + (f"{c['auto_exit']['trail']:.0f}c stop" if c["auto_exit"]["on"] else "no automatic stop")
+        return f"{c['mode'].title()}: {c['min_prob'] * 100:.0f}%+, " + (f"{c['auto_exit']['trail']:.0f}c stop" if c["auto_exit"]["on"] else "no automatic stop") + (", Moon filter" if c["moon_filter"] else "")
 
     # ---------------------------------------------------------------- account
     def limits(self):
@@ -340,6 +342,9 @@ class Engine:
         add("Momentum agrees", a["mom30"] * sg > 0 and a["mom60"] * sg > 0, f"30s {a['mom30']:+.0f}, 60s {a['mom60']:+.0f}")
         add("Flow not against", a["flow"] * sg > -0.3, f"{a['flow']:+.2f}")
         add("Tight spread", a["spread"] <= c["max_spread"] + 1e-9, f"{a['spread'] * 100:.0f}c")
+        if c["moon_filter"]:
+            name, says = moon(now)
+            add("Moon doesn't disagree", says in (None, side), f"{name}: " + (f"says {says}" if says else "no view right now"))
         add("Not choppy", a["cross"] <= c["max_crosses"], f"{a['cross']} line crosses")
         return side, G
 
