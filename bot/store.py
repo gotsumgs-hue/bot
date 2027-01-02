@@ -32,9 +32,9 @@ class Store:
         self.c.execute("PRAGMA journal_mode=WAL")
         self.c.executescript(SCHEMA)
         have = {r["name"] for r in self.c.execute("PRAGMA table_info(trades)")}
-        for col in ("stop_px", "take_px"):               # added later: older databases get them here
+        for col, kind in (("stop_px", "REAL"), ("take_px", "REAL"), ("rules", "TEXT")):      # added later: older databases get them here
             if col not in have:
-                self.c.execute(f"ALTER TABLE trades ADD COLUMN {col} REAL")
+                self.c.execute(f"ALTER TABLE trades ADD COLUMN {col} {kind}")
 
     def q(self, sql, *a):
         with self.lock:

@@ -159,7 +159,8 @@ def learning(db, eng):
             "brier": {k: brier(rs, k) for k in ("p", "p_start", "p_learn", "p_market")}, "calibration": calibration(rs),
             "audit": audit, "guide": guide, "exits": exits, "sessions": sess, "start_call": {"n": len(calls), "right": call}, "curve": curve,
             "by_tf": group(ts, lambda t: t["tf"]), "by_side": group(ts, lambda t: t["side"].upper()),
-            "by_exit": group(closed(db), lambda t: "settlement" if t["reason"].startswith("settled") else t["reason"])}
+            "by_rules": group(ts, lambda t: t["rules"] or "Before this was recorded"),
+            "by_exit": group(closed(db), lambda t: "settlement" if t["reason"].startswith("settled") else t["reason"].split(" at ")[0])}
 
 
 def calendar(db):

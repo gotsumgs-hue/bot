@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
         self.m = Fake()
         self.e = self.make()
         self.e.set_mode("strict")
-        self.e.save_cfg(bot_on=False)
+        self.e.save_cfg(bot_on=False, auto_exit={"on": True, "trail": 10, "take": 12, "lead": 3})
 
     def make(self):
         return Engine(Store(Path(self.dir.name) / "t.db"), self.m, self.m, GUARD, self.m.now, logs=Path(self.dir.name) / "logs")
@@ -434,6 +434,27 @@ class Practice(Base):
         self.assertEqual(self.e.guard["max_daily_loss_usd"], 5.0)            # the real limits are untouched
         self.e.set_mode("strict")
         self.assertEqual(self.e.room("bot", self.m.t)[0], 0)
+
+    def test_old_practice_numbers_move_up_but_own_choices_stay(self):
+        def restart(prob, trail, mode="practice"):
+            self.e.save_cfg(mode=mode, min_prob=prob, auto_exit={"on": True, "trail": trail, "take": 12, "lead": 3}, preset=1)
+            e = self.make()
+            got = e.cfg["min_prob"], e.cfg["auto_exit"]["trail"]
+            e.pool.shutdown(); e.db.c.close()
+            return got
+        self.assertEqual(restart(.65, 10), (.90, 20))
+        self.assertEqual(restart(.70, 15), (.70, 15))
+        self.assertEqual(restart(.80, 10, "strict"), (.80, 10))
+
+    def test_trades_remember_their_rules(self):
+        self.e.set_mode("practice")
+        self.e.cfg["auto_exit"]["trail"] = 20
+        self.to(T0 + 5)
+        self.e.buy("15m", "up", 3, "bot")
+        self.assertEqual(self.trade()["rules"], "Practice: 90%+, 20c stop")
+        self.e.sell(1, "trailing stop at 60c")
+        d = stats.learning(self.e.db, self.e)
+        self.assertEqual((d["by_rules"][0]["name"], d["by_exit"][0]["name"]), ("Practice: 90%+, 20c stop", "trailing stop"))
 
     def test_line_survives_a_restart(self):
         self.to(T0 + 5)

@@ -13,18 +13,20 @@ from .clock import et, et_day, session
 
 LEN = {"5m": 300, "15m": 900, "1h": 3600}       # the rounds Polymarket US offers
 CHECK = {"5m": 90, "15m": 180, "1h": 600}        # seconds left when every round is scored for learning
-# Strict is the guide's checklist with the handoff's limits. Practice is looser on both, so that a
-# paper account makes enough trades to learn from.
+# Strict is the guide's checklist with the handoff's limits. Practice has looser limits, so that a
+# paper account makes enough trades to learn from. It started at a 65% win chance and a 10c stop. Over
+# 3,264 real rounds (Dec 25 - Jan 1) that lost 4.4% of the money spent, nearly all of it fees, which
+# are highest near 50c. 90% and 20c came out about even (+0.1%, give or take 2.9%): not a proven profit.
 STRICT = {"min_prob": 0.80, "min_edge": 0.05, "min_z": 1.0, "max_spread": 0.02, "max_crosses": 4,
           "win_5m": [60, 120], "win_15m": [60, 300], "win_1h": [120, 1200]}
-PRACTICE = {"min_prob": 0.65, "min_edge": 0.0, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
+PRACTICE = {"min_prob": 0.90, "min_edge": 0.0, "min_z": 0.4, "max_spread": 0.03, "max_crosses": 12,
             "win_5m": [30, 210], "win_15m": [60, 660], "win_1h": [120, 2700]}
 PRACTICE_LIMITS = {"max_notional_usd": 5.0, "max_daily_loss_usd": 25.0, "max_orders_per_day": 100, "cooldown_minutes": 0}
 DEFAULTS = {
     "bot_on": True, "killed": False, "dry_run": False, "mode": "practice", **PRACTICE,
     # Every trade: sell if the price falls `trail` cents from its best; first target `take` cents above
     # the entry, then `lead` cents above the bot's win chance whenever that is higher.
-    "auto_exit": {"on": True, "trail": 10, "take": 12, "lead": 3},
+    "auto_exit": {"on": True, "trail": 20, "take": 12, "lead": 3}, "preset": 2,
     "bot_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
     "my_exits": {"stop": [False, 30], "take": [False, 95], "trail": [False, 10], "timed": [False, 20]},
 }
@@ -56,15 +58,26 @@ class Engine:
         self.last_id, self.price_ok, self.candles, self.candles_ts = 0, 0, [], 0
         self.r, self.errors, self.retry = {}, {}, {}
         self.basis = 0.0            # settlement index minus Coinbase, in dollars
-        saved = store.get("settings", {})
+        saved, self.upgraded = store.get("settings", {}), False
         self.cfg = {**json.loads(json.dumps(DEFAULTS)), **saved}
         if saved and "mode" not in saved:                # settings from before practice mode existed
             self.cfg.update(PRACTICE)
+        elif saved and saved.get("preset", 1) < 2 and self.cfg["mode"] == "practice":
+            # Move the first practice numbers to the new ones. Anything changed by hand stays.
+            if self.cfg["min_prob"] == 0.65:
+                self.cfg["min_prob"] = PRACTICE["min_prob"]
+            if self.cfg["auto_exit"]["trail"] == 10:
+                self.cfg["auto_exit"]["trail"] = DEFAULTS["auto_exit"]["trail"]
+            self.upgraded = True
+        self.cfg["preset"] = DEFAULTS["preset"]
         self.w = store.get("weights") or dict(M.PRIOR)
         self.n = store.get("learned", 0)
         self.promoted = store.get("promoted", False)
         self.stop = False
         self.log("system", f"Started in paper mode on {venue.name} prices. No real orders are possible.")
+        if self.upgraded:
+            self.save_cfg()
+            self.log("system", f"Practice rules updated. Now: {self.rules()}. Any numbers you changed yourself were kept.")
 
     def log(self, kind, msg, tf=None):
         self.db.insert("events", ts=self.now(), kind=kind, tf=tf, msg=msg)
@@ -115,6 +128,11 @@ class Engine:
         if mode not in ("practice", "strict"):
             raise Refused("Mode is practice or strict")
         self.save_cfg(mode=mode, **(PRACTICE if mode == "practice" else STRICT))
+
+    def rules(self):
+        """A short name for the rules in force, stored with each trade so results can be compared."""
+        c = self.cfg
+        return f"{c['mode'].title()}: {c['min_prob'] * 100:.0f}%+, " + (f"{c['auto_exit']['trail']:.0f}c stop" if c["auto_exit"]["on"] else "no automatic stop")
 
     # ---------------------------------------------------------------- account
     def limits(self):
@@ -379,7 +397,7 @@ class Engine:
                                  qty=qty, entry=entry, cost=cost, fee_in=fee, ts_open=now, day_open=et_day(now),
                                  stop_px=max(0.01, entry - self.cfg["auto_exit"]["trail"] / 100),
                                  take_px=min(0.99, entry + self.cfg["auto_exit"]["take"] / 100), slip=entry - seen, rem=qty, best=entry, status="open",
-                                 prob=None if p is None else p if side == "up" else 1 - p, why=why,
+                                 prob=None if p is None else p if side == "up" else 1 - p, why=why, rules=self.rules(),
                                  market=json.dumps(r["market"]), session=session(now))
             self.log("buy", f"{who} bought {qty:.1f} {side.upper()} at {entry * 100:.1f}c "
                             f"(${cost:.2f} + ${fee:.2f} fee). {why}".strip(), tf)
